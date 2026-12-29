@@ -237,6 +237,8 @@ fn sandbox() -> Box_ {
     let key = format!("Software\\WinTweaker-Test\\{tag}");
     let dir = std::env::temp_dir().join(format!("wt-test-{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
+    // Тимчасова тека буває записана коротким імʼям: C:\Users\RUNNER~1
+    let dir = wt_core::clean::real_path(&dir).map_or(dir, Into::into);
     let reg = Reg::test(&key);
     let mut f = Fake { schemes: vec![(A.into(), "Збалансована".into()), (B.into(), "Висока".into())], active: A.into(), memcomp: true, reserved: true, ..Default::default() };
     for t in ALL.iter() {

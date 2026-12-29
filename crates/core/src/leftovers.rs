@@ -172,7 +172,9 @@ fn akin(dir: &Path, app: &str) -> bool {
 fn told(ctx: &Ctx, a: &App) -> Option<PathBuf> {
     let t = ctx.reg.text(&a.id, "InstallLocation").unwrap_or_default();
     let t = t.trim().trim_matches('"').trim_end_matches('\\');
-    (!t.is_empty()).then(|| PathBuf::from(t))
+    // Старі інсталятори записують короткі імена: C:\PROGRA~1
+    let full = t.contains('~').then(|| crate::clean::real_path(Path::new(t))).flatten();
+    (!t.is_empty()).then(|| PathBuf::from(full.as_deref().unwrap_or(t)))
 }
 fn uninstaller_dir(a: &App) -> Option<PathBuf> {
     PathBuf::from(apps::split_command(&a.act).0).parent().map(Path::to_path_buf).filter(|p| p.is_absolute())
