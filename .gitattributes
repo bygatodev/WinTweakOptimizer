@@ -1,0 +1,10 @@
+* text=auto
+*.ps1 text eol=crlf
+*.mjs text eol=lf
+*.py text eol=lf
+update.pub text eol=lf
+ui/dist/** linguist-generated
+*.ttf binary
+*.png binary
+*.ico binary
+*.bin binary

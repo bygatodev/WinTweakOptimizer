@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>WinTweakOptimizer</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header data-tauri-drag-region>
+  <div class="logo" data-tauri-drag-region><i></i><i></i></div>
+  <span class="brand" data-tauri-drag-region>WinTweakOptimizer</span>
+  <div id="caps"></div>
+</header>
+<aside>
+  <div class="find"><span id="find-icon"></span><input id="find" type="search" placeholder="Знайти налаштування" aria-label="Знайти налаштування" title="Ctrl+F" maxlength="100" spellcheck="false"></div>
+  <nav id="nav" aria-label="Розділи"></nav>
+  <div class="foot"><strong><span class="dot"></span><span id="foot-os"></span></strong><div id="foot"></div></div>
+</aside>
+<main>
+  <div class="head">
+    <div><h1 id="title"></h1><p id="sub"></p></div>
+    <div id="page-acts" class="acts"></div>
+  </div>
+  <div id="scroll"><div id="page"></div></div>
+  <div id="bar" role="status" hidden></div>
+</main>
+<section id="setup" hidden></section>
+</body>
+</html>

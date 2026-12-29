@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "app"]
+
+[workspace.package]
+version = "3.0.0"
+edition = "2024"
+authors = ["gato"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+# Без цього 300000 кіл шифрування тривали б хвилину
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
