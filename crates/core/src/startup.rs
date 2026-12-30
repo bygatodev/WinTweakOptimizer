@@ -112,7 +112,7 @@ pub fn more(ctx: &Ctx, i: &Item) -> More {
     // «Немає доступу» і «немає файла» це різне
     let gone = matches!(p.try_exists(), Ok(false));
     let (about, who) = if gone { Default::default() } else { crate::os::file_info(p) };
-    More { file, about, who, gone }
+    More { file, about: if crate::verbs::russian(&about) { String::new() } else { about }, who, gone }
 }
 pub fn set(ctx: &Ctx, i: &Item, on: bool) -> Result<()> {
     if i.store {

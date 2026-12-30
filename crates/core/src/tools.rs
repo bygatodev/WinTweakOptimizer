@@ -131,7 +131,7 @@ pub static TOOLS: [Tool; 28] = [
     long(t("scanfull", SAFE, "Повна перевірка на віруси", "Усі файли на всіх дисках, година й більше.", "Перевірити", Act::Do(|c, _| defender(c, 2)))),
     t("tamper", SAFE, "Захист від підробки", "Вікно Windows, де його вмикають і вимикають. Програма сама цього не робить.", "Відкрити", Act::Open("windowsdefender://threatsettings")),
     long(q(
-        t("upgrade", SAFE, "Оновити всі програми", "Через winget, вбудований установник Windows. Вікно покаже кожен крок.", "Оновити", Act::Do(upgrade)),
+        t("upgrade", SAFE, "Оновити всі програми", "Через winget, вбудований установник Windows. Вікно покаже кожен крок.", "Оновити всі", Act::Do(upgrade)),
         "Оновити всі програми?",
         "winget знайде новіші версії встановленого й поставить їх. Закрийте програми, з якими працюєте.",
         false,
@@ -265,7 +265,7 @@ fn space(_: &Ctx, step: &Step) -> Result<Out> {
     Ok(Out { title: "Найбільші теки".into(), text, ..Default::default() })
 }
 fn save_drivers(ctx: &Ctx, step: &Step) -> Result<Out> {
-    let to = ctx.user.folder(&ctx.reg, "Desktop").join(format!("Драйвери {}", &crate::now(false)[..10]));
+    let to = ctx.user.folder(&ctx.reg, "Desktop").join(crate::lang::tr(&format!("Драйвери {}", &crate::now(false)[..10])));
     std::fs::create_dir_all(&to)?;
     step.go("Кілька хвилин", 0.3)?;
     sys::ask(ctx, "[void](Export-WindowsDriver -Online -Destination $env:WT_DIR)", &[("WT_DIR", &to.display().to_string())], step)?;

@@ -6,11 +6,13 @@
 
 ## What it protects against
 
-- A fake update: an installer opened with "Update from file" is checked against an Ed25519 signature, older versions are refused
+- A fake update: an installer, downloaded or opened with "Update from a file", is checked against an Ed25519 signature, older versions are refused
 - Another program swapping its files: data and the copy used by scheduled tasks live in a folder that only administrators can write to
 - A crafted `.wtsave` file: every value is checked against a list of allowed settings, risky ones are never selected by default
 - Links planted in a folder: cleaning and taking ownership do not follow them
 - Hostile environment variables and DLLs next to the program
+
+- Wiping the wrong drive: the Windows, boot, program and documents drives are refused, any other needs its name typed in, and the drive is identified again right before writing
 
 ## What it does not protect against
 

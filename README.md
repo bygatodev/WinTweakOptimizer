@@ -9,10 +9,12 @@
 | **Each setting says what it does and what it costs** | **Removes a program with everything it leaves behind** |
 | --- | --- |
 | ![](docs/privacy.png) | ![](docs/leftovers.png) |
-| **Checks, optimizes and repairs disks** | **Shows what starts with Windows and who made it** |
-| ![](docs/disks.png) | ![](docs/startup.png) |
+| **Tells whether a drive is about to fail** | **Checks the surface sector by sector** |
+| ![](docs/health.png) | ![](docs/surface.png) |
+| **Shows everything the hardware knows about itself** | **Explains what each installed program is** |
+| ![](docs/hardware.png) | ![](docs/apps.png) |
 
-The interface is in Ukrainian only for now. The pictures show sample data.
+The interface is in English and Ukrainian. The pictures show sample data.
 
 ## What it does
 
@@ -21,13 +23,18 @@ The interface is in Ukrainian only for now. The pictures show sample data.
 - Remembers the previous value before every change and puts back exactly that value
 - Uninstalls programs together with leftover folders, registry entries, shortcuts, services and tasks. Files go to the Recycle Bin, registry entries are copied first
 - Finds, installs and updates programs through winget, removes preinstalled apps
-- Manages startup programs, including Store apps, and items of the right-click menu
+- Says in a few words what each of about 200 common programs is
+- Manages startup programs, including Store apps, and items of the right-click menu, with plain names and explanations
 - Cleans temporary files, on a schedule if you like
-- Checks disks, runs TRIM on SSDs and defragmentation on hard drives, shows S.M.A.R.T., runs SFC and DISM
+- Shows drive health in percent, what is wrong and what to do about it, including drives in USB enclosures, and keeps a history
+- Checks the drive surface with a map, says which files are damaged, repairs unreadable sectors, wipes a whole drive. The Windows drive cannot be wiped, any other needs its name typed in
+- For each drive: speed test, what takes up space, safe removal, TRIM for SSDs, defragmentation for hard drives, repair
+- Full hardware information: battery wear and power draw, display panel, every memory module, processor, graphics card
+- Live graphs of processor, memory, network and drives; runs SFC and DISM
 - Pauses Windows updates for up to 90 days, has a "Game" profile
 - Saves your settings, look, list of programs, Wi-Fi networks and drivers to one file and restores them on a new Windows
 
-Version 3.0 is new. The code is covered by automatic tests and the program runs on a real PC with Windows 11 25H2. Windows 10 and the Home edition have not been tested on real PCs yet: if something is wrong, please [open an issue](https://github.com/bygatodev/WinTweakOptimizer/issues).
+The code is covered by automatic tests and the program runs on a real PC with Windows 11 25H2. Sector repair and wiping have been tested on a virtual disk only. Windows 10 and the Home edition have not been tested on real PCs yet: if something is wrong, please [open an issue](https://github.com/bygatodev/WinTweakOptimizer/issues).
 
 ## Install
 
@@ -44,23 +51,27 @@ The program is not signed with a paid certificate, so SmartScreen may show a war
 
 ## Where to start
 
-1. Open **Огляд** (Overview) and pick a set. **Спокійний** (Calm) suits almost everyone.
+1. Open **Overview** and pick a set. **Calm** suits almost everyone.
 2. Look through the list and untick what you do not want.
 3. Restart the PC when the program asks.
 
 Settings that lower protection are in a separate group, are never part of the calm set, and ask again before they are turned on.
 
-To undo: flip the switch back, or open **Мої зміни** (My changes), where everything can be put back at once.
+To undo: flip the switch back, or open **My changes**, where everything can be put back at once.
 
 ## Updates and network
 
-The program does not look for new versions and collects nothing. It goes online only when you ask it to: to find or install programs through winget, to compare DNS servers or to check the connection.
+Once a day the program asks GitHub whether there is a new version. This is the only time it goes online by itself, it sends nothing about you, and you can turn it off in **System info**. Everything else happens only when you ask: finding or installing programs through winget, comparing DNS servers, checking the connection.
 
-To update, download the new installer and `WinTweakOptimizer.sig` from the release into one folder, then choose **Відомості → Оновити з файла** (Information → Update from file). The installer runs only if it is signed with the author's key, which is not kept on GitHub. You can also simply run the new installer.
+If there is a new version, **Overview** says what is new and updates with one button. The installer runs only if it is signed with the author's key, which is not kept on GitHub. On a PC without internet, put the installer and `WinTweakOptimizer.sig` in one folder and choose **System info → Update from a file**. Versions 3.0 and 3.1 do not look for updates by themselves: update them this way or simply run the new installer.
+
+## Language
+
+Ukrainian if Windows is in Ukrainian or Russian, English otherwise. You can choose it yourself in **System info → App language**.
 
 ## Security
 
-- The window has no access to the network and can only ask for actions from a fixed list
+- The window itself has no access to the network and can only ask for actions from a fixed list
 - Data and the copy used by scheduled tasks are in a folder that only administrators can write to
 - Files with saved settings are checked value by value; Wi-Fi passwords in them are encrypted with your password
 

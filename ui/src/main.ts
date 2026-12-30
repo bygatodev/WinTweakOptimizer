@@ -2,8 +2,10 @@ import { ask, btn, busy, byId, call, el, errText, icon, isWorking, listenSteps, 
 import { extra, setStart, whenCounts, type Start } from './state.js';
 import { draw, find, NAV, nowPage, open, showLive, updateCounts, type Live } from './pages.js';
 import { startRestore } from './move.js';
+import { setLang } from './tr.js';
+import { lookForUpdate } from './hw.js';
 
-interface Setup { mode: 'app' | 'install' | 'remove'; version: string; was: string; desk: boolean }
+interface Setup { mode: 'app' | 'install' | 'remove'; version: string; was: string; desk: boolean; lang: string }
 
 function caps(full: boolean): void {
   const w = tauri.window.getCurrentWindow();
@@ -90,6 +92,8 @@ async function app(): Promise<void> {
   updateCounts();
   open('home');
   void tick();
+  // Не одразу: спершу хай відкриється вікно
+  if (s.signed) setTimeout(() => void lookForUpdate(false).then((n) => { if (n && nowPage() === 'home' && !isWorking()) draw('home'); }).catch(() => {}), 3000);
   try {
     const h = await call<{ cpu: string; skip: string[]; run: number }>('hardware');
     extra.skip = new Set(h.skip);
@@ -132,7 +136,7 @@ function setupPage(i: Setup): void {
   const [o, run] = setupCheck('Відкрити після встановлення', true);
   const text = i.was ? (same ? 'Ця версія вже встановлена. Можна поставити її заново: налаштування лишаться.' : `Зараз встановлено ${i.was}. Налаштування й записи про зміни лишаться.`) : 'Приватність, швидкодія й лад у Windows 10 і 11. Стане в «Програми», доступна в Пуску.';
   say(`WinTweakOptimizer ${i.version}`, text, d, o,
-    btn(i.was ? (same ? 'Встановити заново' : 'Оновити') : 'Встановити', 'main', async () => {
+    btn(i.was ? (same ? 'Встановити заново' : `Оновити до ${i.version}`) : 'Встановити', 'main', async () => {
       await busy('Встановлюю', () => call('setup_install', { desk: desk.checked }), { stop: false });
       if (run.checked) await call('setup_open');
       else say('Готово', 'WinTweakOptimizer є в Пуску.', btn('Закрити', 'main', quit));
@@ -150,6 +154,7 @@ async function main(): Promise<void> {
   document.addEventListener('drop', (e) => e.preventDefault());
   await listenSteps();
   const i = await call<Setup>('setup_info');
+  setLang(i.lang);
   if (i.mode === 'app') await app();
   else setupPage(i);
 }

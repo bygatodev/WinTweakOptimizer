@@ -15,7 +15,7 @@ use wt_core::sys::{Driver, Hardware};
 use wt_core::tools::TOOLS;
 use wt_core::tweaks::{self, Tweak};
 use wt_core::validate::{self, Item};
-use wt_core::{Ctx, Error, Opened, Step, apps, autoclean, dns, extras, leftovers, live, net, restore, shellmenu, special, startup, sys, tools, update, volumes};
+use wt_core::{Ctx, Error, Opened, Step, apps, autoclean, dns, drive, extras, hw, lang::tr, leftovers, live, net, perdisk, restore, shellmenu, special, startup, surface, sys, tools, update, volumes};
 
 type Res<T> = Result<T, String>;
 
@@ -26,6 +26,8 @@ pub struct App {
     here: PathBuf,
     moved: String,
     job: Mutex<Option<Step>>,
+    /// Перевірка поверхні: лише читає, тож іде поруч з іншими діями
+    scan: Mutex<Option<Step>>,
     ask_open: Mutex<Option<PathBuf>>,
     list: Mutex<Vec<Tweak>>,
     apps: Mutex<Vec<apps::App>>,
@@ -41,6 +43,9 @@ pub struct App {
     removed: Mutex<Option<bool>>,
     /// Перевірена нова версія, яка чекає на згоду
     fresh: Mutex<Option<(update::Info, Vec<u8>)>>,
+    /// Карта поверхні останнього диска
+    map: Arc<Mutex<surface::Map>>,
+    nvml: Mutex<Option<hw::Nvml>>,
 }
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -54,6 +59,7 @@ impl App {
             here,
             moved: o.moved.map(|p| p.display().to_string()).unwrap_or_default(),
             job: Default::default(),
+            scan: Default::default(),
             ask_open: Mutex::new(open),
             list: Default::default(),
             apps: Default::default(),
@@ -66,6 +72,8 @@ impl App {
             env: Default::default(),
             removed: Default::default(),
             fresh: Default::default(),
+            map: Default::default(),
+            nvml: Default::default(),
         }
     }
     pub fn busy(&self) -> bool {
@@ -154,7 +162,7 @@ fn opts(ctx: &Ctx) -> Value {
     let n = |k: &str| r.map_or(0, |r| wt_core::state::list(&r[k]).len());
     json!({
         "point": g("point") != Value::Bool(false), "dirty": g("dirty").as_i64().unwrap_or(0), "savedAt": g("savedAt"), "savedTo": g("savedTo"),
-        "extra": extra, "focus": focus,
+        "extra": extra, "focus": focus, "updates": g("upd_auto") != Value::Bool(false),
         "dns": s.saved.contains_key("dns"), "restore": r.map(|r| json!({ "t": r["t"], "n": n("reg") + n("power") + n("tasks") })),
     })
 }
@@ -214,7 +222,7 @@ async fn start(h: AppHandle) -> Res<Value> {
         *lock(&a.found) = found;
         let s = ctx.state();
         Ok(json!({
-            "version": short(setup::VERSION), "portable": a.portable, "signed": update::ready(), "moved": a.moved, "other": ctx.user.other, "note": s.note, "dropped": s.dropped,
+            "version": short(setup::VERSION), "portable": a.portable, "lang": s.opts.get("lang").and_then(|v| v.as_str()).unwrap_or("auto"), "signed": update::ready(), "moved": a.moved, "other": ctx.user.other, "note": s.note, "dropped": s.dropped,
             "os": format!("Windows {} {}", if ctx.win.is11() { 11 } else { 10 }, ctx.win.version), "build": format!("{}.{}", ctx.win.build, ctx.win.ubr), "win11": ctx.win.is11(),
             "tweaks": rows, "used": u, "found": name,
             "unknown": s.tweaks.keys().filter(|k| !tweaks::ALL.iter().any(|t| t.id == **k)).collect::<Vec<_>>(),
@@ -367,7 +375,17 @@ async fn apps_list(h: AppHandle) -> Res<Vec<apps::App>> {
     quiet(h, |a| {
         let v = apps::all(&a.ctx, &Step::silent())?;
         *lock(&a.apps) = v.clone();
-        Ok(v)
+        // Для пошуку хвостів потрібна справжня назва, а людині показуємо без російських слів
+        Ok(v.into_iter().map(|x| apps::App { name: wt_core::verbs::ukrainian(&x.name), ..x }).collect())
+    })
+    .await
+}
+/// Значки й описи для останнього переліку
+#[tauri::command]
+async fn apps_more(h: AppHandle) -> Res<BTreeMap<String, apps::More>> {
+    quiet(h, |a| {
+        let v = lock(&a.apps).clone();
+        Ok(apps::more(&a.ctx, &v))
     })
     .await
 }
@@ -426,7 +444,7 @@ async fn left_remove(h: AppHandle, pick: Vec<usize>) -> Res<Value> {
         let s = lock(&a.snap).clone().ok_or_else(|| Error::new("Спершу видаліть програму."))?;
         let all: Vec<_> = lock(&a.left).iter().enumerate().filter(|(i, _)| pick.contains(i)).map(|x| x.1.clone()).collect();
         let name: String = s.name.chars().map(|c| if c.is_alphanumeric() || " .-_".contains(c) { c } else { '_' }).take(60).collect();
-        let to = a.ctx.user.folder(&a.ctx.reg, "Personal").join("Залишки програм").join(format!("{} {}", name.trim(), wt_core::now(true).replace(':', "-")));
+        let to = a.ctx.user.folder(&a.ctx.reg, "Personal").join(tr("Залишки програм")).join(format!("{} {}", name.trim(), wt_core::now(true).replace(':', "-")));
         let (n, bad) = leftovers::remove(&a.ctx, &s, &all, &to, step)?;
         lock(&a.left).clear();
         Ok(json!({ "n": n, "bad": bad, "copy": if to.is_dir() { to.display().to_string() } else { String::new() } }))
@@ -586,7 +604,7 @@ async fn extra_undo(h: AppHandle, key: String) -> Res<Value> {
 #[tauri::command]
 async fn startup_add(h: AppHandle, w: WebviewWindow) -> Res<String> {
     quiet(h, move |a| {
-        let Some(f) = rfd::FileDialog::new().set_parent(&w).add_filter("Програми", &["exe", "bat", "cmd"]).pick_file() else { return Ok(String::new()) };
+        let Some(f) = rfd::FileDialog::new().set_parent(&w).add_filter(tr("Програми"), &["exe", "bat", "cmd"]).pick_file() else { return Ok(String::new()) };
         startup::add(&a.ctx, &f)
     })
     .await
@@ -598,7 +616,7 @@ async fn disks(h: AppHandle) -> Res<Value> {
     quiet(h, |a| {
         let mut v = sys::disks(&a.ctx, &Step::silent())?;
         for d in &mut v {
-            for k in ["size", "written"] {
+            for k in ["size", "written", "read"] {
                 d[format!("{k}_t")] = d[k].as_f64().filter(|n| *n > 0.0).map(|n| human(n as u64)).unwrap_or_default().into();
             }
         }
@@ -606,12 +624,155 @@ async fn disks(h: AppHandle) -> Res<Value> {
     })
     .await
 }
+/// Усе залізо. PowerShell додає лише те, чого немає інакше
+#[tauri::command]
+async fn hw_all(h: AppHandle) -> Res<Vec<hw::Part>> {
+    quiet(h, |a| {
+        let mut n = lock(&a.nvml);
+        if n.is_none() {
+            *n = hw::Nvml::load();
+        }
+        let mut v = hw::native(&a.ctx.reg, n.as_ref());
+        drop(n);
+        v.extend(sys::devices(&a.ctx, &Step::silent()).unwrap_or_default());
+        Ok(v)
+    })
+    .await
+}
+#[tauri::command]
+async fn hw_live(h: AppHandle) -> Res<hw::Live> {
+    quiet(h, |a| Ok(hw::live(lock(&a.nvml).as_ref()))).await
+}
+/// Сторінку закрито: NVML відпускаємо, щоб відеокарта ноутбука могла заснути
+#[tauri::command]
+fn hw_close(a: State<App>) {
+    *lock(&a.nvml) = None;
+}
+#[tauri::command]
+async fn text_save(h: AppHandle, w: WebviewWindow, name: String, text: String) -> Res<String> {
+    quiet(h, move |_| {
+        // Назву файла складає вікно, тож лишаємо від неї тільки безпечне
+        let name: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(60).collect();
+        let Some(f) = rfd::FileDialog::new().set_parent(&w).add_filter("TXT", &["txt"]).set_file_name(format!("{name}.txt")).save_file() else { return Ok(String::new()) };
+        std::fs::write(&f, format!("\u{feff}{text}"))?;
+        Ok(f.display().to_string())
+    })
+    .await
+}
+
+// ---------- Поверхня дисків ----------
+struct NoScan(AppHandle);
+impl Drop for NoScan {
+    fn drop(&mut self) {
+        *lock(&self.0.state::<App>().scan) = None;
+    }
+}
+#[tauri::command]
+fn surface_stop(a: State<App>) {
+    if let Some(s) = lock(&a.scan).as_ref().or(lock(&a.job).as_ref()) {
+        s.stop();
+    }
+}
+#[tauri::command]
+fn surface_map(a: State<App>) -> Value {
+    let mut v = json!(*lock(&a.map));
+    // Сторінку могли перезавантажити: нова має знати, що робота ще йде
+    v["on"] = (lock(&a.scan).is_some() || a.busy() && v["mode"] == "erase" && v["done"] == false).into();
+    v
+}
+#[tauri::command]
+async fn surface_scan(h: AppHandle, n: u32, key: String, quick: bool) -> Res<()> {
+    if cfg!(feature = "look") {
+        return Err("Це збірка лише для перегляду.".into());
+    }
+    let step = Step::silent();
+    {
+        let s = h.state::<App>();
+        let mut w = lock(&s.scan);
+        if w.is_some() || s.busy() {
+            return Err("Зачекайте, доки завершиться попередня дія.".into());
+        }
+        *w = Some(step.clone());
+    }
+    // Перевірка лише читає й триває годинами: решта програми тим часом має працювати
+    let free = NoScan(h.clone());
+    quiet(h, move |a| {
+        let _free = free;
+        let _awake = surface::Awake::new();
+        let d = surface::same(n, &key)?;
+        let r = surface::scan(&surface::Real::open(&d, false)?, &key, quick, &a.map, &step);
+        let m = lock(&a.map);
+        a.ctx.write_log(&format!("Поверхня {}: прочитано {} з {}, нечитних {}, повільних {}", d.model, human(m.pos), human(m.size), m.bad, m.slow));
+        r
+    })
+    .await
+}
+/// Чиї файли лежать у нечитних місцях останньої перевірки
+#[tauri::command]
+async fn surface_victims(h: AppHandle, n: u32, key: String) -> Res<Vec<String>> {
+    quiet(h, move |a| {
+        let d = surface::same(n, &key)?;
+        let m = lock(&a.map).clone();
+        Ok(if m.key == key { surface::victims(&d, &m.spots) } else { vec![] })
+    })
+    .await
+}
+/// `word`: назва моделі, яку людина ввела власноруч
+fn allowed(a: &App, n: u32, key: &str, word: &str) -> wt_core::Result<drive::Id> {
+    if lock(&a.scan).is_some() {
+        return Err(Error::new("Зачекайте, доки завершиться попередня дія."));
+    }
+    let d = surface::same(n, key)?;
+    if let Some(why) = surface::forbidden(&a.ctx, &d) {
+        return Err(Error::new(format!("Цей диск чіпати не можна: {why}.")));
+    }
+    if word.split_whitespace().collect::<String>().to_lowercase() != d.model.split_whitespace().collect::<String>().to_lowercase() {
+        return Err(Error::new("Назву диска введено інакше. Нічого не змінено."));
+    }
+    Ok(d)
+}
+#[tauri::command]
+async fn surface_heal(h: AppHandle, n: u32, key: String, word: String) -> Res<surface::Healed> {
+    job(h, move |a, step| {
+        let d = allowed(a, n, &key, &word)?;
+        let m = lock(&a.map).clone();
+        if m.key != key || m.spots.is_empty() {
+            return Err(Error::new("Спершу зробіть перевірку поверхні цього диска."));
+        }
+        let hold = surface::hold(&d)?;
+        let r = surface::heal(&surface::Real::open(&d, true)?, &m.spots, step);
+        drop(hold);
+        a.ctx.write_log(&format!("Лікування {}: {:?}", d.model, r.as_ref().map_err(|e| e.0.clone())));
+        let r = r?;
+        *lock(&a.map) = Default::default();
+        Ok(r)
+    })
+    .await
+}
+#[tauri::command]
+async fn surface_erase(h: AppHandle, n: u32, key: String, word: String, quick: bool) -> Res<surface::Erased> {
+    job(h, move |a, step| {
+        let d = allowed(a, n, &key, &word)?;
+        a.ctx.write_log(&format!("Стирання {} ({}), {}: початок", d.model, human(d.size), if quick { "швидке" } else { "повне" }));
+        let _awake = surface::Awake::new();
+        let hold = surface::hold(&d)?;
+        let r = surface::erase(&surface::Real::open(&d, true)?, &key, quick, &a.map, step);
+        // Навіть після скасування таблиці розділів уже немає: Windows має перечитати диск
+        surface::forget(&d);
+        drop(hold);
+        a.ctx.write_log(&format!("Стирання {}: {:?}", d.model, r.as_ref().map_err(|e| e.0.clone())));
+        r
+    })
+    .await
+}
 #[tauri::command]
 async fn volumes(h: AppHandle) -> Res<Value> {
     quiet(h, |a| {
         let c = &a.ctx;
+        let on = wt_core::surface::vols();
         let one = |v: &volumes::Volume| {
             let mut j = json!(v);
+            j["disk"] = on.iter().find(|x| x.letter.eq_ignore_ascii_case(&format!("{}:", v.id))).and_then(|x| x.disks.first().copied()).into();
             j["size_t"] = human(v.size).into();
             j["free_t"] = human(v.free).into();
             j["can_check"] = v.can_check().into();
@@ -651,6 +812,36 @@ async fn volume_fix(h: AppHandle, id: String) -> Res<()> {
     job(h, move |a, _| volumes::fix(&a.ctx, &volumes::find(&id)?)).await
 }
 #[tauri::command]
+async fn volume_speed(h: AppHandle, id: String) -> Res<perdisk::Speed> {
+    job(h, move |a, step| {
+        let _awake = surface::Awake::new();
+        let r = perdisk::speed(&a.ctx, &volumes::find(&id)?, step)?;
+        a.ctx.write_log(&format!("Швидкість диска {id}: читання {}/с, запис {}/с", human(r.read), human(r.write)));
+        Ok(r)
+    })
+    .await
+}
+#[tauri::command]
+async fn volume_space(h: AppHandle, id: String) -> Res<Vec<(String, String, f64)>> {
+    job(h, move |_, step| perdisk::space(&volumes::find(&id)?, step)).await
+}
+/// `what`: open, rename, eject, format
+#[tauri::command]
+async fn volume_act(h: AppHandle, w: WebviewWindow, id: String, what: String, name: String) -> Res<()> {
+    let owner = w.hwnd().map_or(0, |h| h.0 as isize);
+    job(h, move |a, _| {
+        let v = volumes::find(&id)?;
+        match what.as_str() {
+            "open" => a.ctx.os.open(&format!("{}:\\", v.id)),
+            "rename" => perdisk::rename(&a.ctx, &v, &name),
+            "eject" => perdisk::eject(&a.ctx, &v),
+            "format" => perdisk::format(&v, owner),
+            _ => Err(Error::new("Невідома дія.")),
+        }
+    })
+    .await
+}
+#[tauri::command]
 async fn volumes_plan(h: AppHandle, on: bool) -> Res<()> {
     job(h, move |a, _| volumes::set_plan(&a.ctx, on)).await
 }
@@ -677,7 +868,7 @@ async fn drivers_find(h: AppHandle) -> Res<Vec<Value>> {
 async fn drivers_drop(h: AppHandle, ids: Vec<String>) -> Res<(usize, usize, usize)> {
     job(h, move |a, step| {
         let all: Vec<Driver> = lock(&a.drivers).iter().filter(|d| ids.contains(&d.inf)).cloned().collect();
-        let to = a.ctx.user.folder(&a.ctx.reg, "Personal").join("Старі драйвери").join(wt_core::now(false).replace(':', "-"));
+        let to = a.ctx.user.folder(&a.ctx.reg, "Personal").join(tr("Старі драйвери")).join(wt_core::now(false).replace(':', "-"));
         let mut n = (0, 0, 0);
         for (i, d) in all.iter().enumerate() {
             if step.go(&d.name, i as f64 / all.len() as f64).is_err() {
@@ -763,7 +954,7 @@ async fn save_pick(h: AppHandle, w: WebviewWindow) -> Res<Value> {
     quiet(h, move |a| {
         let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
         let mut d =
-            rfd::FileDialog::new().set_parent(&w).add_filter("Збереження WinTweakOptimizer", &["wtsave"]).set_file_name(format!("WinTweakOptimizer {pc} {}.wtsave", &wt_core::now(false)[..10]));
+            rfd::FileDialog::new().set_parent(&w).add_filter(tr("Збереження WinTweakOptimizer"), &["wtsave"]).set_file_name(format!("WinTweakOptimizer {pc} {}.wtsave", &wt_core::now(false)[..10]));
         if a.portable {
             d = d.set_directory(&a.here);
         }
@@ -812,7 +1003,7 @@ async fn save_run(h: AppHandle, parts: Vec<String>, pass: String, env: Vec<usize
 async fn open_save(h: AppHandle, w: WebviewWindow, from: String) -> Res<Value> {
     quiet(h, move |a| {
         let f = match from.as_str() {
-            "pick" => rfd::FileDialog::new().set_parent(&w).add_filter("Збереження WinTweakOptimizer", &["wtsave", "json"]).pick_file(),
+            "pick" => rfd::FileDialog::new().set_parent(&w).add_filter(tr("Збереження WinTweakOptimizer"), &["wtsave", "json"]).pick_file(),
             "found" => lock(&a.found).clone(),
             "asked" => lock(&a.ask_open).take(),
             _ => None,
@@ -880,7 +1071,7 @@ async fn restore_apps(h: AppHandle) -> Res<Value> {
         let need: Vec<&String> = p.winget.iter().filter(|i| !have.iter().any(|x| x.eq_ignore_ascii_case(i))).collect();
         let mut listed = false;
         if !p.programs.is_empty() {
-            let f = a.ctx.user.folder(&a.ctx.reg, "Desktop").join("Програми зі збереження.txt");
+            let f = a.ctx.user.folder(&a.ctx.reg, "Desktop").join(tr("Програми зі збереження.txt"));
             listed = std::fs::write(f, format!("\u{feff}{}\r\n", p.programs.join("\r\n"))).is_ok();
         }
         Ok(json!({ "need": need, "listed": listed }))
@@ -900,7 +1091,20 @@ fn setup_info(a: State<App>) -> Value {
         Mode::Install => "install",
         Mode::Remove => "remove",
     };
-    json!({ "mode": mode, "version": short(setup::VERSION), "was": short(&setup::installed(&a.ctx.reg)), "desk": Place::real().is_ok_and(|p| p.has_desk()) })
+    json!({ "mode": mode, "version": short(setup::VERSION), "was": short(&setup::installed(&a.ctx.reg)), "desk": Place::real().is_ok_and(|p| p.has_desk()), "lang": if wt_core::lang::en() { "en" } else { "uk" } })
+}
+/// auto: як у Windows
+#[tauri::command]
+async fn lang_set(h: AppHandle, lang: String) -> Res<()> {
+    job(h, move |a, _| {
+        if !["auto", "uk", "en"].contains(&lang.as_str()) {
+            return Err(Error::new("Невідома дія."));
+        }
+        a.ctx.state().save_opt("lang", lang.as_str())?;
+        wt_core::lang::init(Some(&lang));
+        special::retitle(&a.ctx)
+    })
+    .await
 }
 #[tauri::command]
 async fn setup_install(h: AppHandle, desk: bool) -> Res<()> {
@@ -925,7 +1129,7 @@ async fn setup_open(h: AppHandle) -> Res<()> {
 #[tauri::command]
 async fn setup_portable(h: AppHandle, w: WebviewWindow) -> Res<String> {
     quiet(h, move |_| {
-        let Some(d) = rfd::FileDialog::new().set_parent(&w).set_title("Куди покласти теку WinTweakOptimizer: флешка, інший диск, NAS").pick_folder() else {
+        let Some(d) = rfd::FileDialog::new().set_parent(&w).set_title(tr("Куди покласти теку WinTweakOptimizer: флешка, інший диск, NAS")).pick_folder() else {
             return Ok(String::new());
         };
         Ok(setup::portable(&d, &std::fs::read(std::env::current_exe()?)?)?.display().to_string())
@@ -938,7 +1142,7 @@ async fn update_pick(h: AppHandle, w: WebviewWindow) -> Res<Value> {
     quiet(h, move |a| {
         *lock(&a.fresh) = None;
         let Some(f) =
-            rfd::FileDialog::new().set_parent(&w).set_title("Інсталятор нової версії, поруч має лежати WinTweakOptimizer.sig").add_filter("Інсталятор WinTweakOptimizer", &["exe"]).pick_file()
+            rfd::FileDialog::new().set_parent(&w).set_title(tr("Інсталятор нової версії, поруч має лежати WinTweakOptimizer.sig")).add_filter(tr("Інсталятор WinTweakOptimizer"), &["exe"]).pick_file()
         else {
             return Ok(Value::Null);
         };
@@ -949,11 +1153,61 @@ async fn update_pick(h: AppHandle, w: WebviewWindow) -> Res<Value> {
     })
     .await
 }
+/// Нова версія, яку вже знайшли: опис лежить разом із підписом, тож перевіряється щоразу
+fn found(ctx: &Ctx) -> Option<update::Info> {
+    let raw = ctx.state().opts.get("upd_found").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    update::parse(&raw, update::KEYS).filter(|i| update::newer(i, setup::VERSION))
+}
+fn news(i: Option<update::Info>) -> Value {
+    i.map_or(Value::Null, |i| json!({ "version": short(&i.version), "notes": i.notes }))
+}
+/// `asked`: людина натиснула кнопку. Інакше раз на день і лише якщо перевірку не вимкнено
+#[tauri::command]
+async fn update_check(h: AppHandle, asked: bool) -> Res<Value> {
+    quiet(h, move |a| {
+        let day = wt_core::now(false)[..10].to_string();
+        let (auto, last) = {
+            let s = a.ctx.state();
+            (s.opts.get("upd_auto") != Some(&Value::Bool(false)), s.opts.get("upd_last").and_then(|v| v.as_str()).unwrap_or_default().to_string())
+        };
+        let go = update::ready() && !cfg!(feature = "look") && (asked || auto && last != day);
+        if go {
+            let r = update::ask();
+            let mut s = a.ctx.state();
+            s.save_opt("upd_last", day)?;
+            match r {
+                Ok(x) => s.save_opt("upd_found", x.map(|x| x.1).unwrap_or_default())?,
+                Err(e) if asked => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(news(found(&a.ctx)))
+    })
+    .await
+}
+#[tauri::command]
+async fn update_auto(h: AppHandle, on: bool) -> Res<Value> {
+    job(h, move |a, _| {
+        a.ctx.state().save_opt("upd_auto", on)?;
+        Ok(opts(&a.ctx))
+    })
+    .await
+}
+#[tauri::command]
+async fn update_get(h: AppHandle) -> Res<()> {
+    job(h, |a, step| {
+        let i = found(&a.ctx).ok_or_else(|| Error::new("Новішої версії немає."))?;
+        let b = update::fetch(&i, step)?;
+        *lock(&a.fresh) = Some((i, b));
+        Ok(())
+    })
+    .await
+}
 #[tauri::command]
 async fn update_run(h: AppHandle) -> Res<()> {
     let gone = job(h.clone(), |a, _| {
         let (i, b) = lock(&a.fresh).take().ok_or_else(|| Error::new("Спершу виберіть файл."))?;
-        a.ctx.write_log(&format!("Оновлення з файла: {} -> {}", setup::VERSION, i.version));
+        a.ctx.write_log(&format!("Оновлення: {} -> {}", setup::VERSION, i.version));
         if a.portable {
             update::swap(&a.here, &b)?;
             return Ok(false);
@@ -999,6 +1253,7 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         autoclean_get,
         autoclean_set,
         apps_list,
+        apps_more,
         app_command,
         app_remove,
         store_remove,
@@ -1029,9 +1284,22 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         winget_upgrades,
         returned_keep,
         disks,
+        hw_all,
+        hw_live,
+        hw_close,
+        text_save,
+        surface_map,
+        surface_scan,
+        surface_stop,
+        surface_victims,
+        surface_heal,
+        surface_erase,
         volumes,
         volumes_run,
         volume_fix,
+        volume_speed,
+        volume_space,
+        volume_act,
         volumes_plan,
         info,
         tool_run,
@@ -1048,11 +1316,15 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         restore_run,
         restore_apps,
         setup_info,
+        lang_set,
         setup_install,
         setup_open,
         setup_portable,
         update_pick,
         update_run,
+        update_check,
+        update_auto,
+        update_get,
         setup_remove
     ]
 }

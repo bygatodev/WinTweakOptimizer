@@ -86,6 +86,7 @@ fn run() -> i32 {
     if raw.first().is_some_and(|a| a == "--menu") {
         return menu::run(&raw[1..]);
     }
+    wt_core::lang::init(None);
     #[cfg(feature = "look")]
     return look(&raw);
     #[cfg(not(feature = "look"))]
@@ -260,13 +261,14 @@ fn window(o: wt_core::Opened, mode: Mode, portable: bool, here: PathBuf, open: O
         o.ctx.write_log(&format!("Запуск WinTweakOptimizer {}, Windows {} ({}.{})", setup::VERSION, o.ctx.win.version, o.ctx.win.build, o.ctx.win.ubr));
     }
     let web = o.ctx.data.join("web");
+    let title = wt_core::lang::tr("Встановлення WinTweakOptimizer");
     let state = cmd::App::new(o, mode, portable, here, open);
     let built = tauri::Builder::default()
         .manage(state)
         .invoke_handler(cmd::all())
         .setup(move |app| {
             let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title(if mode == Mode::App { "WinTweakOptimizer" } else { "Встановлення WinTweakOptimizer" })
+                .title(if mode == Mode::App { "WinTweakOptimizer" } else { &title })
                 .decorations(false)
                 .shadow(true)
                 .center()

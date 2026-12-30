@@ -1,5 +1,6 @@
 //! Те, що Windows віддає лише командлетами: відомості, диски, компоненти, драйвери, точка відновлення, мови.
 //! Сценарії сталі, вбудовані в програму. Дані йдуть їм через змінні середовища й ніколи не стають частиною коду.
+use crate::drive;
 use crate::os::good;
 use crate::tweaks::Pc;
 use crate::{Ctx, Error, Result, Step};
@@ -24,8 +25,102 @@ pub fn info(ctx: &Ctx, step: &Step) -> Result<Vec<Value>> {
     }
     Ok(v)
 }
+/// Мережа, захист і дрібні пристрої: у тому самому вигляді, що й `hw`
+pub fn devices(ctx: &Ctx, step: &Step) -> Result<Vec<crate::hw::Part>> {
+    Ok(ask(ctx, include_str!("../scripts/devices.ps1"), &[], step)?.into_iter().filter_map(|v| crate::hw::part(&v)).collect())
+}
 pub fn disks(ctx: &Ctx, step: &Step) -> Result<Vec<Value>> {
-    ask(ctx, include_str!("../scripts/disks.ps1"), &[], step)
+    let mut v = ask(ctx, include_str!("../scripts/disks.ps1"), &[], step)?;
+    let file = ctx.data.join("disks.json");
+    let mut past = drive::past(&file);
+    let date = crate::now(false)[..10].to_string();
+    let mut new = false;
+    for d in &mut v {
+        // Windows дає не все, а USB-корпуси не дає взагалі: питаємо диск самі
+        let Some(id) = d["n"].as_u64().and_then(|n| drive::id(n as u32)) else { continue };
+        let no = crate::surface::forbidden(ctx, &id);
+        d["key"] = id.key.clone().into();
+        d["locked"] = no.into();
+        d["removable"] = id.removable.into();
+        if let Some(s) = drive::smart(&id) {
+            merge(d, &s);
+            let h = d_health(d, &s);
+            drive::remember(&mut past, &id.key, drive::day(&date, &s, &h));
+            new = true;
+            d["score"] = h.score.into();
+            d["mark"] = h.mark.into();
+            d["why"] = serde_json::to_value(&h.why).unwrap_or_default();
+        } else {
+            old_mark(d);
+        }
+        if let Some(p) = past.get(&id.key) {
+            d["past"] = serde_json::to_value(p).unwrap_or_default();
+        }
+    }
+    if new && let Ok(t) = serde_json::to_vec(&past) {
+        // Історія не варта того, щоб через неї не показати диски
+        let _ = crate::setup::replace(&file, &t);
+    }
+    Ok(v)
+}
+/// Точніше з того, що сказав сам диск, лягає поверх того, що знає Windows
+fn merge(d: &mut Value, s: &drive::Smart) {
+    for (k, x) in [
+        ("temp", s.temp.map(Value::from)),
+        ("hours", s.hours.map(Value::from)),
+        ("life", s.life.map(Value::from)),
+        ("starts", s.starts.map(Value::from)),
+        ("written", s.written.map(Value::from)),
+        ("read", s.read.map(Value::from)),
+        ("cuts", s.cuts.map(Value::from)),
+        ("errors", s.nvme.then(|| s.errors.into())),
+        ("moved", s.moved.map(Value::from)),
+        ("pending", s.pending.map(Value::from)),
+        ("lost", s.lost.map(Value::from)),
+        ("spare", s.spare.map(|x| x.0.into())),
+    ] {
+        if let Some(x) = x {
+            d[k] = x;
+        }
+    }
+    if !s.attrs.is_empty() {
+        d["attrs"] = serde_json::to_value(&s.attrs).unwrap_or_default();
+    }
+}
+/// Якщо сама Windows каже гірше, їй теж віримо
+fn d_health(d: &Value, s: &drive::Smart) -> drive::Health {
+    let mut h = drive::health(s);
+    if d["mark"] == "bad" {
+        h.mark = "risk";
+        h.score = h.score.min(30);
+        h.why.insert(
+            0,
+            drive::Reason {
+                mark: "risk", what: "Windows попереджає, що диск може відмовити".into(), act: "Скопіюйте важливе на інший диск уже зараз."
+            },
+        );
+    }
+    h
+}
+/// Диск, що сам нічого не сказав: лишається оцінка Windows у тому самому вигляді
+fn old_mark(d: &mut Value) {
+    let mark = match d["mark"].as_str() {
+        Some("bad") => "risk",
+        Some("warn") => "care",
+        _ => "good",
+    };
+    let why: Vec<drive::Reason> = crate::state::list(&d["why"])
+        .iter()
+        .filter_map(|w| w.as_str())
+        .map(|w| {
+            let hot = w.starts_with("нагрівся");
+            drive::Reason {
+                mark: if mark == "risk" { "risk" } else { "care" }, what: w.into(), act: if hot { "Перевірте вентилятори, пил і радіатор." } else { "Скопіюйте важливе на інший диск." }
+            }
+        })
+        .collect();
+    d["mark"] = mark.into();
+    d["why"] = serde_json::to_value(why).unwrap_or_default();
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

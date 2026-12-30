@@ -36,6 +36,24 @@ const NAMES: &[(&str, &str)] = &[
     ("Microsoft.ZuneVideo", "Кіно й ТБ"),
     ("Microsoft.549981C3F5F10", "Cortana"),
     ("Clipchamp.Clipchamp", "Clipchamp"),
+    ("Microsoft.AV1VideoExtension", "Кодек відео AV1"),
+    ("Microsoft.AVCEncoderVideoExtension", "Кодек запису відео H.264"),
+    ("Microsoft.HEIFImageExtension", "Кодек фото HEIF"),
+    ("Microsoft.HEVCVideoExtension", "Кодек відео HEVC (H.265)"),
+    ("Microsoft.MPEG2VideoExtension", "Кодек відео MPEG-2"),
+    ("Microsoft.RawImageExtension", "Кодек фото RAW"),
+    ("Microsoft.VP9VideoExtensions", "Кодек відео VP9"),
+    ("Microsoft.WebMediaExtensions", "Кодеки для сайтів (OGG, Vorbis, Theora)"),
+    ("Microsoft.WebpImageExtension", "Кодек картинок WebP"),
+    ("Microsoft.MicrosoftEdge.Stable", "Microsoft Edge: частина для Store"),
+    ("MicrosoftWindows.CrossDevice", "Звʼязок між пристроями"),
+    ("E046963F.LenovoCompanion", "Lenovo Vantage"),
+    ("AppUp.IntelArcSoftware", "Intel Graphics Software"),
+    ("AppUp.IntelGraphicsExperience", "Intel Graphics Command Center"),
+    ("NVIDIACorp.NVIDIAControlPanel", "Панель керування NVIDIA"),
+    ("WinRAR.ShellExtension", "WinRAR: пункти меню"),
+    ("AdvancedMicroDevicesInc-2.AMDRadeonSoftware", "AMD Software"),
+    ("RealtekSemiconductorCorp.RealtekAudioControl", "Realtek Audio Console"),
     ("Microsoft.Windows.Photos", "Фотографії"),
     ("Microsoft.Paint", "Paint"),
     ("Microsoft.ScreenSketch", "Ножиці"),
@@ -208,6 +226,92 @@ pub fn all(ctx: &Ctx, step: &Step) -> Result<Vec<App>> {
     v.extend(store(ctx, step)?);
     v.sort_by_key(|a| a.name.to_lowercase());
     Ok(v)
+}
+/// Значок і кілька слів про програму. Окремо від переліку: його видно одразу, а це підтягується
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct More {
+    /// 32×32, base64
+    pub pic: String,
+    pub about: String,
+    /// Опис із самої програми, а не наш
+    pub own: bool,
+}
+pub fn more(ctx: &Ctx, list: &[App]) -> std::collections::BTreeMap<String, More> {
+    let shop = if list.iter().any(|a| a.kind == "store") { crate::os::store_icons() } else { Default::default() };
+    list.iter()
+        .map(|a| {
+            let (mut pic, mut said) = (None, String::new());
+            if a.kind == "store" {
+                pic = family(&a.act).and_then(|f| shop.get(&f.to_lowercase()).cloned());
+            } else if let Some((f, n)) = face(ctx, a) {
+                pic = crate::os::icon_at(&f, n);
+                said = crate::os::file_info(&f).0;
+            }
+            let note = if a.kind == "store" { String::new() } else { ctx.reg.text(&a.id, "Comments").unwrap_or_default() };
+            let ours = crate::about::known(&a.name, if a.kind == "store" { &a.id } else { "" });
+            let own = ours.is_none();
+            let about = ours.map(str::to_string).or_else(|| [note, said].into_iter().find_map(|t| useful(&t, &a.name))).unwrap_or_default();
+            (a.id.clone(), More { pic: pic.map(|b| crate::os::base64(&b)).unwrap_or_default(), own: own && !about.is_empty(), about })
+        })
+        .collect()
+}
+/// Опис, який лише повторює назву чи каже «Setup», нічого не дає
+fn useful(t: &str, name: &str) -> Option<String> {
+    let t: String = t.split(['\r', '\n']).next().unwrap_or("").trim().trim_end_matches('.').chars().take(140).collect();
+    let bare = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect::<String>();
+    let (a, b) = (bare(&t), bare(name));
+    let dull = ["setup", "uninstall", "install", "launcher", "bootstrapper", "деінстал", "встановлен", "http", "database contains", "удален"];
+    // Опис російською не показуємо зовсім
+    (!crate::verbs::russian(&t) && a.chars().count() > 5 && !b.contains(&a) && !(a.starts_with(&b) && a.len() < b.len() + 8) && !dull.iter().any(|d| t.to_lowercase().contains(d))).then_some(t)
+}
+/// Файл, чий значок показує програма: лише з цього компʼютера
+fn face(ctx: &Ctx, a: &App) -> Option<(PathBuf, i32)> {
+    let here = |p: &str| {
+        let p = p.trim().trim_matches('"');
+        (p.as_bytes().get(1..3) == Some(b":\\") && Path::new(p).is_file()).then(|| PathBuf::from(p))
+    };
+    let raw = expand(&ctx.reg.text(&a.id, "DisplayIcon").unwrap_or_default());
+    if let Some(f) = here(&raw) {
+        return Some((f, 0));
+    }
+    if let Some((f, n)) = raw.rsplit_once(',')
+        && let Some(f) = here(f)
+    {
+        return Some((f, n.trim().parse().unwrap_or(0)));
+    }
+    // MSI тримає значок у власному записі, де номер продукту переставлено
+    let key = a.id.rsplit('\\').next().unwrap_or("");
+    if let Some(p) = packed(key) {
+        for root in [r"HKLM\SOFTWARE\Classes\Installer\Products", r"HKCU\Software\Microsoft\Installer\Products"] {
+            if let Some(f) = ctx.reg.text(&format!("{root}\\{p}"), "ProductIcon").and_then(|t| here(&expand(&t))) {
+                return Some((f, 0));
+            }
+        }
+    }
+    // Остання спроба: програма у своїй теці, що зветься так само
+    let dir = PathBuf::from(expand(ctx.reg.text(&a.id, "InstallLocation").unwrap_or_default().trim().trim_matches('"')));
+    let bare = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let name = bare(&a.name);
+    if dir.to_string_lossy().as_bytes().get(1..3) != Some(b":\\") {
+        return None;
+    }
+    std::fs::read_dir(&dir).into_iter().flatten().flatten().take(500).map(|f| f.path()).find_map(|f| {
+        let stem = bare(&f.file_stem()?.to_string_lossy());
+        (f.extension()?.eq_ignore_ascii_case("exe") && stem.len() > 2 && name.contains(&stem)).then_some((f, 0))
+    })
+}
+/// `{12345678-ABCD-…}` → запис, яким той самий номер пише встановлювач Windows
+fn packed(guid: &str) -> Option<String> {
+    let g = guid.strip_prefix('{')?.strip_suffix('}')?;
+    let p: Vec<&str> = g.split('-').collect();
+    if p.iter().map(|x| x.len()).ne([8, 4, 4, 4, 12]) || !g.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return None;
+    }
+    let mut s: String = p[..3].iter().map(|x| x.chars().rev().collect::<String>()).collect();
+    for x in &p[3..] {
+        s.extend(x.as_bytes().chunks(2).flat_map(|c| [c[1] as char, c[0] as char]));
+    }
+    Some(s.to_uppercase())
 }
 /// Те зайве, чого тут уже немає: на новій Windows його приберемо знову
 pub fn gone_junk(have: &[App]) -> Vec<String> {
@@ -548,6 +652,15 @@ pub static CATALOG: &[(&str, &[Pick])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn about_and_face() {
+        assert_eq!(packed("{90160000-008C-0000-1000-0000000FF1CE}").as_deref(), Some("00006109C80000000100000000F01FEC"));
+        assert!(packed("{90160000}").is_none() && packed("Steam").is_none());
+        assert_eq!(useful("Fast file manager.\r\nhttp", "FM 2"), Some("Fast file manager".into()));
+        for (t, n) in [("7-Zip", "7-Zip 24.08 (x64)"), ("Foo Setup", "Bar"), ("Foobar App", "Foobar"), ("", "x")] {
+            assert_eq!(useful(t, n), None, "{t}");
+        }
+    }
     #[test]
     fn commands_split() {
         let s = |c: &str| split_command(c);

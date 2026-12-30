@@ -1,0 +1,63 @@
+ о 
+{} с
+{} хв
+{}/с
+{} Вт
+{} МГц
+startup autorun автозапуск автостарт запуск з Windows
+дефрагментація оптимізація TRIM chkdsk помилки SSD HDD SMART здоровʼя томи поверхня биті погані сектори стерти стирання форматування низькорівневе defrag optimize health surface bad sectors erase wipe low level format volumes
+залізо повна інформація акумулятор батарея дисплей матриця монітор мова процесор памʼять відеокарта серійний hardware battery display panel language memory gpu cpu serial
+context menu right click контекстне меню правий клік пункти розширення
+uninstall leftovers updates programs видалити програму залишки хвости оновлення програм winget
+junk temporary files space сміття тимчасові файли місце
+undo revert log повернути скасувати журнал
+backup restore save зберегти відновити перевстановлення резервна копія
+Б
+КБ
+МБ
+ГБ
+ТБ
+{}.{}.{} о {}
+$tr=if($env:WT_WHEN -eq 'day'){New-ScheduledTaskTrigger -Daily -At '12:00'}else{New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '12:00'}\n$st=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)\n[void](Register-ScheduledTask -TaskName 'WinTweakOptimizer AutoClean' -Action (New-ScheduledTaskAction -Execute $env:WT_EXE -Argument '--autoclean') -Trigger $tr -Settings $st -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -RunLevel Highest -LogonType ServiceAccount) -Description 'Тихе очищення тимчасових файлів Windows (WinTweakOptimizer)' -Force)\n[void](Register-ScheduledTask -TaskName 'WinTweakOptimizer AutoClean User' -Action (New-ScheduledTaskAction -Execute $env:WT_EXE -Argument '--autoclean-user') -Trigger $tr -Settings $st -Principal (New-ScheduledTaskPrincipal -UserId $env:WT_SID -RunLevel Limited -LogonType Interactive) -Description 'Тихе очищення ваших тимчасових файлів (WinTweakOptimizer)' -Force)
+.чужа-{}
+НЕМАЄ
+НЕТ
+{} МТ/с
+{} В
+{} біт
+{} Вт·год
+{} ГГц
+{} Б
+версия
+{} Гбіт/с
+{} Мбіт/с
+$d=$null;$db='HKLM:\SYSTEM\DriverDatabase\DriverInfFiles\'\ntry{$x=[xml]((& "$env:windir\System32\pnputil.exe" /enum-drivers /format xml) -join "`n")\nif($LASTEXITCODE -eq 0 -and $x.PnpUtil){$d=@(foreach($q in @($x.PnpUtil.Driver)){$v=([string]$q.DriverVersion).Split(' ')\n$f=[string](Get-ItemProperty -LiteralPath ($db+$q.DriverName) -ErrorAction SilentlyContinue).'(default)'\n@{inf=[string]$q.DriverName;file=[string]$q.OriginalName;who=[string]$q.ProviderName;cls=[string]$q.ClassGuid;date=[datetime]::ParseExact($v[0],'MM/dd/yyyy',[Globalization.CultureInfo]::InvariantCulture);ver=[version]$v[1];dir=$(if($f){"$env:windir\System32\DriverStore\FileRepository\$f"})}})}}catch{$d=$null}\nif($null -eq $d){$d=@(Get-WindowsDriver -Online|Where-Object{-not $_.Inbox}|ForEach-Object{@{inf=$_.Driver;file=(Split-Path -Leaf $_.OriginalFileName);who=$_.ProviderName;cls=$_.ClassName;date=[datetime]$_.Date;ver=[version]$_.Version;dir=(Split-Path -Parent $_.OriginalFileName)}})}\n$o=@(foreach($g in ($d|Group-Object{"$($_.file)|$($_.who)|$($_.cls)".ToLower()}|Where-Object{$_.Count -gt 1})){\n$s=@($g.Group|Sort-Object @{E={$_.date};Descending=$true},@{E={$_.ver};Descending=$true})\nforeach($x in ($s|Select-Object -Skip 1)){$n=[long]0;if($x.dir){$n=[long](Get-ChildItem -LiteralPath $x.dir -Recurse -File -ErrorAction SilentlyContinue|Measure-Object Length -Sum).Sum}\n@{inf=$x.inf;name="$($x.who): $($x.file)";info="$($x.ver) від $($x.date.ToString('dd.MM.yyyy')), є новіший $($s[0].ver)";bytes=$n}}})\nConvertTo-Json -Compress -InputObject $o
+$new=$null\nforeach($l in (ConvertFrom-Json $env:WT_LANGS)){$x=New-WinUserLanguageList -Language $l.t;if(-not $x -or -not $x.Count){continue}\nif(@($l.i).Count){$x[0].InputMethodTips.Clear();foreach($q in $l.i){$x[0].InputMethodTips.Add($q)}}\nif($null -eq $new){$new=$x}else{$new.Add($x[0])}}\nif($null -eq $new){throw 'жодної мови Windows не розпізнала'}\nSet-WinUserLanguageList -LanguageList $new -Force
+{}: двічі
+{}: невідомий розділ {}
+{}: «має ціну», а ціни не названо
+{}: радимо те, що має ціну
+{}: власна дія не збігається з даними
+{}: нічого не робить
+{} і {}: спільний параметр {}
+{} { {}.DisplayVersion } else { {}.ReleaseId }), збірка {}.{}, {}
+{}, {} МГц, {} {}.Trim())
+{} { (Size {}) + ', ' })драйвер {})
+ від 
+Графічний драйвер
+деінстал
+встановлен
+удален
+бібліотека dll розширення оболонки розширеного збереження даних windows
+ыэъёЫЭЪЁ
+Кодек
+Динаміки
+Навушники
+Мікрофон
+Стереомікшер
+64 біти
+32 біти
+Мовний пакет середовища
+Мовний пакет
+Середовище
+Пакет драйверів

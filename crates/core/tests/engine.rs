@@ -61,6 +61,10 @@ impl Os for FakeOs {
             "demand" => 3,
             _ => 2,
         };
+        // Так само відповідає Windows: служба з групи завантаження відкладеною бути не може
+        if mode == "delayed-auto" && self.1.text(&k, "Group").is_some_and(|g| !g.is_empty()) {
+            return Err(Error::new("The parameter is incorrect."));
+        }
         self.1.set(&k, "Start", &Data::Dword(n))?;
         if n == 2 { self.1.set(&k, "DelayedAutostart", &Data::Dword((mode == "delayed-auto") as u32)) } else { Ok(()) }
     }
@@ -376,6 +380,19 @@ fn special_values_come_back() {
     assert_eq!(r.get(&format!("{TCP}\\{{a}}"), "TcpAckFrequency"), None);
     assert_eq!(r.get(&format!("{NIC}\\0001"), "PnPCapabilities"), None);
     assert_eq!(r.text(&format!("{NIC}\\0001"), "*EEE").as_deref(), Some("1"));
+    assert_eq!(engine::svc_mode(&b.ctx, "iphlpsvc"), Some("auto"));
+}
+
+#[test]
+fn grouped_services_are_not_delayed() {
+    let b = sandbox();
+    b.ctx.reg.set(&format!("{}\\Spooler", engine::SVC), "Group", &Data::Str("SpoolerGroup".into())).unwrap();
+    b.ctx.reg.set(&format!("{}\\Spooler", engine::SVC), "Start", &Data::Dword(2)).unwrap();
+    let t = tw("r_delayed");
+    engine::set(&b.ctx, t, true).unwrap();
+    assert_eq!(engine::test(&b.ctx, t), St::On);
+    assert_eq!((engine::svc_mode(&b.ctx, "Spooler"), engine::svc_mode(&b.ctx, "iphlpsvc")), (Some("auto"), Some("delayed-auto")));
+    engine::set(&b.ctx, t, false).unwrap();
     assert_eq!(engine::svc_mode(&b.ctx, "iphlpsvc"), Some("auto"));
 }
 

@@ -287,50 +287,120 @@ pub fn resolve(t: &str) -> String {
     }
     String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)])
 }
-/// Значок програми: 32×32, байти R, G, B, прозорість
-pub fn icon(f: &Path) -> Option<Vec<u8>> {
+const ICON: i32 = 32;
+/// Точки малюнка: 32×32, байти R, G, B, прозорість
+unsafe fn pixels(bmp: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<Vec<u8>> {
     use windows::Win32::Graphics::Gdi::*;
+    let mut px = vec![0u8; (ICON * ICON * 4) as usize];
+    let mut h = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: ICON, biHeight: -ICON, biPlanes: 1, biBitCount: 32, ..Default::default() },
+        ..Default::default()
+    };
+    unsafe {
+        let mut b = BITMAP::default();
+        if GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as _)) == 0 || b.bmWidth != ICON || b.bmHeight.abs() != ICON {
+            return None;
+        }
+        let dc = CreateCompatibleDC(None);
+        let got = GetDIBits(dc, bmp, 0, ICON as u32, Some(px.as_mut_ptr() as _), &mut h, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        if got == 0 {
+            return None;
+        }
+    }
+    // Старі значки не мають прозорості зовсім
+    let solid = px.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+    for p in px.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+        if solid {
+            p[3] = 255;
+        }
+    }
+    Some(px)
+}
+/// Забирає значок собі й знищує його
+unsafe fn from_icon(i: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::DeleteObject;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        // За масштабу 125-200% Windows дає більший значок: зводимо до одного розміру
+        let small = CopyImage(windows::Win32::Foundation::HANDLE(i.0), IMAGE_ICON, ICON, ICON, LR_COPYFROMRESOURCE).ok().map(|h| HICON(h.0));
+        let mut ii = ICONINFO::default();
+        let ok = GetIconInfo(small.unwrap_or(i), &mut ii).is_ok();
+        let r = if ok { pixels(ii.hbmColor) } else { None };
+        if ok {
+            let _ = DeleteObject(ii.hbmColor.into());
+            let _ = DeleteObject(ii.hbmMask.into());
+        }
+        if let Some(s) = small {
+            let _ = DestroyIcon(s);
+        }
+        let _ = DestroyIcon(i);
+        r
+    }
+}
+/// Значок програми, як у Провіднику
+pub fn icon(f: &Path) -> Option<Vec<u8>> {
     use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
-    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
     use windows::core::HSTRING;
-    const N: i32 = 32;
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let mut i = SHFILEINFOW::default();
         if SHGetFileInfoW(&HSTRING::from(f.as_os_str()), FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON) == 0 || i.hIcon.is_invalid() {
             return None;
         }
-        let mut ii = ICONINFO::default();
-        let ok = GetIconInfo(i.hIcon, &mut ii).is_ok();
-        let mut px = vec![0u8; (N * N * 4) as usize];
-        let mut got = 0;
-        if ok {
-            let dc = CreateCompatibleDC(None);
-            let mut h = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: N, biHeight: -N, biPlanes: 1, biBitCount: 32, ..Default::default() },
-                ..Default::default()
-            };
-            got = GetDIBits(dc, ii.hbmColor, 0, N as u32, Some(px.as_mut_ptr() as _), &mut h, DIB_RGB_COLORS);
-            let _ = DeleteDC(dc);
-            let _ = DeleteObject(ii.hbmColor.into());
-            let _ = DeleteObject(ii.hbmMask.into());
-        }
-        let _ = DestroyIcon(i.hIcon);
-        if got == 0 {
-            return None;
-        }
-        // Старі значки не мають прозорості зовсім
-        let solid = px.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
-        for p in px.as_chunks_mut::<4>().0 {
-            p.swap(0, 2);
-            if solid {
-                p[3] = 255;
+        from_icon(i.hIcon)
+    }
+}
+/// Значок із запису `файл,номер`: так його вказують деінсталятори
+pub fn icon_at(f: &Path, n: i32) -> Option<Vec<u8>> {
+    use windows::Win32::UI::Shell::ExtractIconExW;
+    use windows::Win32::UI::WindowsAndMessaging::HICON;
+    if n == 0 {
+        return icon(f);
+    }
+    let mut h = HICON::default();
+    unsafe {
+        ExtractIconExW(&windows::core::HSTRING::from(f.as_os_str()), n, Some(&mut h), None, 1);
+        if h.is_invalid() { icon(f) } else { from_icon(h) }
+    }
+}
+/// Значки застосунків зі Store: родина пакета малими літерами й точки. Читає теку «Програми» самої Windows
+pub fn store_icons() -> std::collections::HashMap<String, Vec<u8>> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::DeleteObject;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    use windows::core::{Interface, w};
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(all) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None).and_then(|r| r.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)) else { return out };
+        for _ in 0..2000 {
+            let mut one = [None];
+            if all.Next(&mut one, None).is_err() {
+                break;
+            }
+            let Some(x) = one[0].take() else { break };
+            let Ok(p) = x.GetDisplayName(SIGDN_PARENTRELATIVEPARSING) else { continue };
+            let name = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as _));
+            let Some((family, _)) = name.split_once('!') else { continue };
+            let family = family.to_lowercase();
+            if out.contains_key(&family) {
+                continue;
+            }
+            if let Ok(b) = x.cast::<IShellItemImageFactory>().and_then(|f| f.GetImage(SIZE { cx: ICON, cy: ICON }, SIIGBF_ICONONLY)) {
+                if let Some(px) = pixels(b) {
+                    out.insert(family, px);
+                }
+                let _ = DeleteObject(b.into());
             }
         }
-        Some(px)
     }
+    out
 }
 /// Опис і видавець із самого файла програми
 pub fn file_info(f: &Path) -> (String, String) {
@@ -647,7 +717,11 @@ mod svc {
             ChangeServiceConfigW(h.0, ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE), start, SERVICE_ERROR(SERVICE_NO_CHANGE), z, z, None, z, z, z, z)?;
             if start == SERVICE_AUTO_START {
                 let d = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: (mode == "delayed-auto").into() };
-                ChangeServiceConfig2W(h.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some(&d as *const _ as _))?;
+                let r = ChangeServiceConfig2W(h.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some(&d as *const _ as _));
+                // Зняти відкладений запуск там, де його й не могло бути, не помилка
+                if d.fDelayedAutostart.as_bool() {
+                    r?;
+                }
             }
             windows::core::Result::Ok(())
         };

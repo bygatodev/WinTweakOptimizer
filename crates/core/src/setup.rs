@@ -115,7 +115,7 @@ pub fn install(reg: &Reg, p: &Place, exe: &[u8], desk: bool) -> Result<()> {
         reg.set(UN, n, &d)?;
     }
     reg.set(EXT, "", &s("WinTweakOptimizer.Save"))?;
-    reg.set(KIND, "", &s("Збереження WinTweakOptimizer"))?;
+    reg.set(KIND, "", &s(&crate::lang::tr("Збереження WinTweakOptimizer")))?;
     reg.set(&format!(r"{KIND}\DefaultIcon"), "", &s(&format!("{a},0")))?;
     reg.set(&format!(r"{KIND}\shell\open\command"), "", &s(&format!("\"{a}\" \"%1\"")))?;
     drop_old(reg, p)?;
@@ -144,7 +144,7 @@ pub fn portable(to: &Path, exe: &[u8]) -> Result<PathBuf> {
     let d = to.join("WinTweakOptimizer");
     fs::create_dir_all(&d)?;
     replace(&d.join("WinTweakOptimizer.exe"), exe)?;
-    fs::write(d.join("portable.txt"), NOTE)?;
+    fs::write(d.join("portable.txt"), crate::lang::tr(NOTE))?;
     Ok(d)
 }
 /// Прибирає саму програму. Теку даних стирає, лише якщо все повернуто й записів інших людей там немає

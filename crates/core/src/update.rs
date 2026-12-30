@@ -1,4 +1,5 @@
-//! Нова версія з файла. Поруч з інсталятором лежить `WinTweakOptimizer.sig` від програми «Підпис»: версія, розмір, відбиток і підпис.
+//! Нова версія: з випуску на GitHub або з файла. У випуску назви сталі, `WinTweakOptimizer-setup.exe` і `WinTweakOptimizer.sig`.
+//! З файла: Поруч з інсталятором лежить `WinTweakOptimizer.sig` від програми «Підпис»: версія, розмір, відбиток і підпис.
 //! Файл міг побувати будь-де, а запуститься він із правами адміністратора, тож вірить програма лише підпису автора.
 use crate::{Ctx, Error, Result, setup};
 use sha2::{Digest, Sha256};
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 /// Відкриті половини ключів, основна й запасна. Порожньо: ключів ще немає, і оновлення з файла вимкнено
 pub const KEYS: &str = include_str!("../../../update.pub");
 const MAX: u64 = 200 << 20;
+const HOST: &str = "github.com";
+const PAGE: &str = "/bygatodev/WinTweakOptimizer/releases";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Info {
@@ -73,15 +76,45 @@ pub fn read(exe: &Path, pubs: &str, now: &str) -> Result<(Info, Vec<u8>)> {
     let f = fs::File::open(&sig).map_err(|_| Error::new("Поруч з інсталятором немає файла WinTweakOptimizer.sig. Покладіть обидва файли разом."))?;
     f.take(64 << 10).read_to_string(&mut t).map_err(|_| Error::new("WinTweakOptimizer.sig пошкоджено."))?;
     let i = parse(&t, pubs).ok_or_else(|| Error::new("Підпис не від автора WinTweakOptimizer або файл підпису пошкоджено. Нічого не встановлюю."))?;
-    if number(&i.version) <= number(now) {
+    if !newer(&i, now) {
         return Err(Error::new(format!("У файлі версія {}, а у вас {now}. Новішої тут немає.", i.version)));
     }
     let mut b = vec![];
     fs::File::open(exe)?.take(i.size + 1).read_to_end(&mut b)?;
-    if b.len() as u64 != i.size || Sha256::digest(&b).as_slice() != i.sha {
+    whole(&i, &b)?;
+    Ok((i, b))
+}
+fn whole(i: &Info, b: &[u8]) -> Result<()> {
+    if b.len() as u64 != i.size || Sha256::digest(b).as_slice() != i.sha {
         return Err(Error::new("Інсталятор не збігається з підписом: його змінили або недокачали. Нічого не встановлюю."));
     }
-    Ok((i, b))
+    Ok(())
+}
+/// Старішої не підсунути, навіть підписаної
+pub fn newer(i: &Info, now: &str) -> bool {
+    number(&i.version) > number(now)
+}
+/// Питає GitHub про останній випуск. Порожньо: випуску ще немає. Відповідь уже перевірено за підписом
+pub fn ask() -> Result<Option<(Info, String)>> {
+    let b = match crate::web::get(HOST, &format!("{PAGE}/latest/download/WinTweakOptimizer.sig"), 64 << 10, &mut |_| true) {
+        Ok(b) => b,
+        Err(404) => return Ok(None),
+        Err(_) => return Err(Error::new("Немає звʼязку з GitHub. Перевірте інтернет і спробуйте ще раз.")),
+    };
+    let raw = String::from_utf8(b).unwrap_or_default();
+    let i = parse(&raw, KEYS).ok_or_else(|| Error::new("Випуск на GitHub має неправильний підпис. Нічого не завантажую."))?;
+    Ok(Some((i, raw)))
+}
+/// Завантажує інсталятор саме тієї версії, яку назвав підпис
+pub fn fetch(i: &Info, step: &crate::Step) -> Result<Vec<u8>> {
+    step.go("Завантажую оновлення", 0.0)?;
+    let r = crate::web::get(HOST, &format!("{PAGE}/download/v{}/WinTweakOptimizer-setup.exe", i.version), i.size, &mut |n| step.go("Завантажую оновлення", n as f64 / i.size as f64).is_ok());
+    if step.stopped() {
+        return Err(Error::new(crate::CANCELLED));
+    }
+    let b = r.map_err(|_| Error::new("Не вдалося завантажити оновлення. Спробуйте ще раз або візьміть інсталятор зі сторінки програми на GitHub."))?;
+    whole(i, &b)?;
+    Ok(b)
 }
 /// Кладе перевірений інсталятор у захищену теку. Вона зникне, коли програму відкриють наступного разу
 pub fn stage(ctx: &Ctx, i: &Info, bytes: &[u8]) -> Result<PathBuf> {
@@ -134,6 +167,8 @@ mod tests {
         sig(&good);
         let (i, b) = read(&f, &both, "3.0.0").unwrap();
         assert_eq!((i.version.as_str(), i.notes[0].as_str(), b.as_slice()), ("3.1.0", "Швидше", exe.as_slice()));
+        assert!(newer(&i, "3.0.9") && !newer(&i, "3.1.0") && !newer(&i, "3.10.0"));
+        assert!(whole(&i, exe).is_ok() && whole(&i, b"MZ").is_err());
         assert!(read(&f, &both, "3.1.0").is_err() && read(&f, &both, "3.2.0").is_err(), "не новіша");
         assert!(read(&f, "", "3.0.0").is_err() && read(&f, &spare, "3.0.0").is_err(), "чужий ключ");
         for (a, b) in [("3.1.0", "9.1.0"), ("size 8", "size 9"), ("new ", "old ")] {

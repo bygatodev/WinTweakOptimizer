@@ -1,7 +1,7 @@
 //! Читає стан цього ПК і нічого не міняє. Без параметрів: стан налаштувань JSON-ом для звірки з 2.2.
 //! З параметром `all`: ще й кожне інше читання, з часом і коротким підсумком.
 use std::time::Instant;
-use wt_core::{Ctx, Step, Win, apps, autoclean, clean, dns, engine, extras, leftovers, live, net, os, save, shellmenu, startup, state, sys, tweaks, user, volumes};
+use wt_core::{Ctx, Step, Win, apps, autoclean, clean, dns, drive, engine, extras, hw, leftovers, live, net, os, save, shellmenu, startup, state, surface, sys, tweaks, update, user, volumes};
 
 fn main() {
     let u = user::User::detect();
@@ -31,12 +31,67 @@ fn main() {
         });
         show("відомості", || sys::info(ctx, &s).map_or_else(|e| e.0, |v| format!("рядків {}", v.len())));
         show("диски", || {
-            sys::disks(ctx, &s).map_or_else(|e| e.0, |v| v.iter().map(|d| format!("{} {} {}°C життя {}", d["name"], d["mark"], d["temp"], d["life"])).collect::<Vec<_>>().join("; "))
+            sys::disks(ctx, &s).map_or_else(
+                |e| e.0,
+                |v| {
+                    v.iter()
+                        .map(|d| format!("{} {} {}°C життя {}", d["name"], d["mark"], d["temp"], d["life"]) + &format!(" оцінка {} {:?} замок {}", d["score"], d["why"], d["locked"]))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                },
+            )
         });
+        show("S.M.A.R.T.", || {
+            let one = |d: &drive::Id| match drive::smart(d) {
+                None => format!("\n  {} {} [{}] {}: мовчить", d.n, d.model, d.bus, clean::human(d.size)),
+                Some(s) => format!(
+                    "\n  {} {} [{}] {}: {:?}°C, {:?} год, ресурс {:?}%, пише {:?}, {:?}",
+                    d.n,
+                    d.model,
+                    d.bus,
+                    clean::human(d.size),
+                    s.temp,
+                    s.hours,
+                    s.life,
+                    s.written.map(clean::human),
+                    drive::health(&s).score
+                ),
+            };
+            drive::all().iter().map(one).collect::<String>()
+        });
+        show("диски, які не можна чіпати", || drive::all().iter().map(|d| format!("\n  {}: {:?}", d.model, surface::forbidden(ctx, d))).collect::<String>());
+        show("томи без літер теж", || surface::vols().iter().map(|v| format!("{} на {:?}", if v.letter.is_empty() { "-" } else { &v.letter }, v.disks)).collect::<Vec<_>>().join("; "));
+        let nv = hw::Nvml::load();
+        show("повна інформація", || {
+            // Серійні номери у звіт не йдуть
+            hw::native(&ctx.reg, nv.as_ref())
+                .iter()
+                .map(|p| format!("\n  [{}] {}{}", p.id, p.name, p.rows.iter().map(|r| format!("\n      {}: {}", r.k, if r.own { "(сховано)" } else { &r.v })).collect::<String>()))
+                .collect::<String>()
+        });
+        show("живі показники", || format!("{:?}", hw::live(nv.as_ref())));
+        show("пристрої", || sys::devices(ctx, &s).map_or_else(|e| e.0, |v| serde_json::to_string(&v).unwrap().chars().take(1500).collect()));
         show("компоненти", || sys::features(ctx, &s).map_or_else(|e| e.0, |v| format!("{}, увімкнено {}", v.len(), v.iter().filter(|f| f.on).count())));
         show("старі драйвери", || sys::old_drivers(ctx, &s).map_or_else(|e| e.0, |v| format!("{}", v.len())));
         show("програми", || {
             apps::all(ctx, &s).map_or_else(|e| e.0, |v| format!("{}, зі Store {}, зайвих {}", v.len(), v.iter().filter(|a| a.kind == "store").count(), v.iter().filter(|a| a.junk).count()))
+        });
+        // Те саме, що зробить програма, тільки завантажене лишається в памʼяті
+        show("випуск на GitHub", || match update::ask() {
+            Err(e) => e.0,
+            Ok(None) => "випуску ще немає".into(),
+            Ok(Some((i, _))) => {
+                format!("версія {}, підпис правильний; інсталятор: {}", i.version, update::fetch(&i, &s).map_or_else(|e| e.0, |b| format!("{}, відбиток збігся", clean::human(b.len() as u64))))
+            }
+        });
+        show("значки й описи програм", || {
+            apps::all(ctx, &s).map_or_else(
+                |e| e.0,
+                |v| {
+                    let m = apps::more(ctx, &v);
+                    v.iter().map(|a| format!("\n  {} {}: {}", if m[&a.id].pic.is_empty() { "-" } else { "+" }, a.name, m[&a.id].about)).collect()
+                },
+            )
         });
         show("winget", || apps::winget_ids(ctx, &s).map_or_else(|e| e.0, |v| format!("{}", v.len())));
         show("автозапуск", || startup::items(ctx).iter().map(|i| format!("{}{}", if i.on { "+" } else { "-" }, i.place)).collect::<Vec<_>>().join(", "));

@@ -25,6 +25,10 @@ pub struct Entry {
     pub id: String,
     pub place: &'static str,
     pub name: String,
+    /// Що пункт робить, якщо знаємо
+    pub about: String,
+    /// Назва з реєстру, коли показуємо зрозумілішу
+    pub was: String,
     /// Команда або файл розширення
     pub what: String,
     pub who: String,
@@ -71,6 +75,8 @@ pub fn list(ctx: &Ctx) -> Vec<Entry> {
                     id: key.clone(),
                     place,
                     name: verb_name(ctx, &key, &verb),
+                    about: String::new(),
+                    was: String::new(),
                     who: maker(&file),
                     bad: harmful(&cmd),
                     shift: has("Extended"),
@@ -102,8 +108,20 @@ pub fn list(ctx: &Ctx) -> Vec<Entry> {
                     name
                 };
                 let on = [BLOCKED, BLOCKED_ALL].iter().all(|b| ctx.reg.get(b, &c).is_none());
-                v.push(Entry { id: format!("{class}|{c}"), place, name, what: file, who, on, bad: false, shift: false, key: String::new(), clsid: c });
+                v.push(Entry { id: format!("{class}|{c}"), place, name, about: String::new(), was: String::new(), what: file, who, on, bad: false, shift: false, key: String::new(), clsid: c });
             }
+        }
+    }
+    for e in &mut v {
+        // Наші пункти вже названо як слід, а чужий «Стати власником» від нашого треба відрізнити
+        if e.what.to_lowercase().contains("--menu") {
+            continue;
+        }
+        if let Some((name, about)) = crate::verbs::known(&e.name) {
+            e.was = std::mem::replace(&mut e.name, name.into());
+            e.about = about.into();
+        } else if e.bad {
+            e.about = "Віддає права на все, що всередині. Додав інший твікер, краще вимкнути.".into();
         }
     }
     v

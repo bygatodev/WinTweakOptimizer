@@ -33,11 +33,15 @@ export interface Opts {
   /** Змінене поза перемикачами: ключ і назва */
   extra: [string, string][];
   focus: boolean;
+  /** Чи питати GitHub раз на день */
+  updates: boolean;
   restore: { t: string; n: number } | null;
 }
 export interface Start {
   version: string;
   portable: boolean;
+  /** auto, uk, en */
+  lang: string;
   /** Чи вшито ключі, якими перевіряють нову версію */
   signed: boolean;
   moved: string;

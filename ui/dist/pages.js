@@ -1,11 +1,15 @@
 // Сторінки. Кожна малює себе сама; відповідь, що прийшла після переходу на іншу сторінку, відкидається.
-import { ask, btn, busy, byId, call, check, el, errText, group, groupBy, icon, meter, need, note, picture, row, safe, segment, select, showBar, size, tile, toggle, when, yes } from './ui.js';
+import { ask, btn, busy, byId, call, check, el, errText, group, groupBy, icon, need, note, picture, raw, row, safe, segment, select, showBar, size, tile, toggle, when, yes } from './ui.js';
 import { apply, catName, counts, drift, extra, forgetRows, runTool, S, setMany, showPlan, tweakRow, usePoint } from './state.js';
 import { movePage, startRestore } from './move.js';
+import { disksPage } from './drives.js';
+import { fresh, infoPage, renew } from './hw.js';
+import { chart } from './chart.js';
+import { tr } from './tr.js';
 let page = '';
 let turn = 0;
 export const nowPage = () => page;
-function shell(key, title, sub) {
+export function shell(key, title, sub) {
     const mine = ++turn;
     if (page !== key)
         byId('scroll').scrollTop = 0;
@@ -24,7 +28,7 @@ function shell(key, title, sub) {
         sub: (t) => void (mine === turn && (byId('sub').textContent = t)),
     };
 }
-const wait = (s, t) => s.body.replaceChildren(el('p', 'dim', t));
+export const wait = (s, t) => s.body.replaceChildren(el('p', 'dim', t));
 export const NAV = [
     ['home', 'Огляд', 'home'],
     ['', 'Налаштування'],
@@ -86,13 +90,38 @@ export function updateCounts() {
     if (S.cats.some((c) => c[0] === page))
         tweakHead(page);
 }
-// ---------- Огляд ----------
 let tiles = null;
+/** Дві хвилини історії: графік не починається з нуля, коли повертаєшся на «Огляд» */
+const N = 60;
+const past = { cpu: [], mem: [], down: [], up: [], read: [], write: [] };
+const speed = (n) => (n === null ? '…' : `${size(n)}/с`);
+function draws(t, name, lines, max) {
+    const c = chart(name, lines.map(([tint, data]) => ({ tint, data })), { n: N, ...(max ? { max } : {}) });
+    const old = t.box.querySelector('.chart');
+    if (old)
+        old.replaceWith(c);
+    else
+        t.box.append(c);
+}
 export function showLive(l) {
+    for (const k of Object.keys(past)) {
+        past[k].push(l[k]);
+        if (past[k].length > N)
+            past[k].shift();
+    }
     if (page !== 'home' || !tiles)
         return;
     if (l.cpu !== null)
         tiles.cpu.value.textContent = `${l.cpu}%`;
+    tiles.net.value.textContent = speed(l.down);
+    tiles.net.sub.textContent = `віддає ${speed(l.up)}`;
+    tiles.io.value.textContent = speed(l.read);
+    tiles.io.sub.textContent = `пише ${speed(l.write)}`;
+    draws(tiles.cpu, 'Процесор', [['blue', past.cpu]], 100);
+    draws(tiles.mem, 'Памʼять', [['green', past.mem]], 100);
+    const floor = (a, b, least) => Math.max(least, ...a.map((v) => v ?? 0), ...b.map((v) => v ?? 0));
+    draws(tiles.net, 'Мережа', [['blue', past.down], ['gold', past.up]], floor(past.down, past.up, 128 * 1024));
+    draws(tiles.io, 'Диски', [['green', past.read], ['gold', past.write]], floor(past.read, past.write, 1024 * 1024));
     tiles.cpu.sub.textContent = extra.cpu;
     tiles.mem.value.textContent = l.mem_used;
     tiles.mem.sub.textContent = `зайнято з ${l.mem_all}`;
@@ -136,6 +165,8 @@ function home() {
                 home();
         })));
     }
+    if (fresh)
+        out.unshift(note(`Вийшла версія ${fresh.version}. У вас ${S.version}.`, 'green', btn('Що нового й оновити', 'soft', () => renew(fresh))));
     if (S.returned.length) {
         const names = S.returned.map((a) => `«${a.name}»`).join(', ');
         out.push(note(`Windows повернула прибрані вами застосунки: ${names}.`, 'gold', el('div', 'acts', btn('Лишити', 'ghost', async () => { await call('returned_keep'); S.returned = []; home(); }), btn('Прибрати знову', 'soft', async () => {
@@ -157,6 +188,8 @@ function home() {
     if (S.other)
         out.push(note('Права адміністратора дав інший обліковий запис. Налаштування все одно застосуються до вас, файли й теки теж ваші. Застосунки зі Store та кеш winget бачить лише той, хто дав права.', 'gold'));
     out.push(el('div', 'grid three', score('privacy', 'green'), score('perf', 'blue'), score('guard', 'yellow')));
+    tiles = { cpu: tile('Процесор', '…', extra.cpu), mem: tile('Памʼять', '…', ''), net: tile('Мережа приймає', '…', ''), io: tile('Диски читають', '…', ''), disk: tile(`Диск ${S.drive}`, '…', '', () => open('clean')), run: tile('Автозавантаження', extra.run >= 0 ? String(extra.run) : '…', 'стартує з Windows', () => open('startup')) };
+    out.push(el('section', 'group', el('h2', '', 'Компʼютер зараз'), el('div', 'grid four live', tiles.cpu.box, tiles.mem.box, tiles.net.box, tiles.io.box), el('div', 'grid two', tiles.disk.box, tiles.run.box)));
     const kits = S.kits.map(([id, name, ic, desc]) => {
         const mine = S.tweaks.filter((t) => t.kits.includes(id));
         const left = mine.filter((t) => t.st !== 'on' && !extra.skip.has(t.id)).length;
@@ -182,8 +215,6 @@ function home() {
             await ask({ title: 'Змінилося не все', text: a.bad.map((b) => b[1]).join('\n'), buttons: ['Зрозуміло'] });
         showBar(i ? 'Профіль «Гра». Після гри поверніть «Звичайний».' : 'Профіль «Звичайний»: усе, як було.');
     })))));
-    tiles = { cpu: tile('Процесор', '…', extra.cpu), mem: tile('Памʼять', '…', ''), disk: tile(`Диск ${S.drive}`, '…', '', () => open('clean')), run: tile('Автозавантаження', extra.run >= 0 ? String(extra.run) : '…', 'стартує з Windows', () => open('startup')) };
-    out.push(el('section', 'group', el('h2', '', 'Компʼютер зараз'), el('div', 'grid four', tiles.cpu.box, tiles.mem.box, tiles.disk.box, tiles.run.box)));
     s.body.replaceChildren(...out);
     void call('now').then((n) => showLive(n.live)).catch(() => { });
 }
@@ -280,7 +311,7 @@ async function setDns(id, name) {
     showBar(`DNS: ${name}. Якщо сайти не відкриваються, виберіть «Як дає мережа».`);
 }
 // ---------- Інструменти ----------
-const toolRow = (t) => {
+export const toolRow = (t) => {
     const own = { netcheck: netCheck, dnsrace: dnsRace, olddrv: oldDrivers, chkdsk: async () => open('disks'), wake: wakeUp };
     return row({ name: t.name, desc: t.desc }, btn(t.btn, 'soft', own[t.id] ?? (() => runTool(t))));
 };
@@ -412,6 +443,7 @@ async function cleanPage() {
 }
 let appKind = 0;
 let appList = null;
+let appMore = {};
 let feats = null;
 let query = '';
 const catalog = new Set();
@@ -427,6 +459,7 @@ async function appsPage() {
         return updatesPage(s, body);
     if (appKind === 5)
         return featuresPage(s, body);
+    const fresh = !appList;
     if (!appList)
         appList = await call('apps_list');
     if (!s.live())
@@ -440,12 +473,26 @@ async function appsPage() {
     q.value = query;
     const list = () => {
         const w = query.trim().toLowerCase();
-        const show = appList.filter((a) => (appKind === 0 || (appKind === 1) === (a.kind === 'win32')) && (!w || `${a.name} ${a.info}`.toLowerCase().includes(w)));
-        body.replaceChildren(show.length ? group('', show.map((a) => row({ name: a.name, desc: a.info, tag: a.broken ? ['деінсталятора немає', 'care'] : a.junk ? ['можна прибрати', ''] : a.kind === 'store' ? ['Store', ''] : undefined }, btn(a.broken ? 'Прибрати' : 'Видалити', 'soft', () => dropApp(a))))) : el('p', 'dim', 'Нічого не знайдено.'));
+        const show = appList.filter((a) => (appKind === 0 || (appKind === 1) === (a.kind === 'win32')) && (!w || `${a.name} ${a.info}`.toLowerCase().includes(w) || about(a).toLowerCase().includes(w)));
+        body.replaceChildren(show.length ? group('', show.map((a) => appRow(a, row({ name: a.name, own: a.kind !== 'store', desc: a.info, tag: a.broken ? ['деінсталятора немає', 'care'] : a.junk ? ['можна прибрати', ''] : a.kind === 'store' ? ['Store', ''] : undefined }, btn(a.broken ? 'Прибрати' : 'Видалити', 'soft', () => dropApp(a)))))) : el('p', 'dim', 'Нічого не знайдено.'));
     };
     q.addEventListener('input', () => { query = q.value; list(); });
     top.append(q);
     list();
+    // Перелік видно одразу, а значки й описи підтягуються
+    if (fresh || !Object.keys(appMore).length) {
+        appMore = await call('apps_more').catch(() => ({}));
+        if (s.live())
+            list();
+    }
+}
+const about = (a) => { const m = appMore[a.id]; return m ? (m.own ? m.about : tr(m.about)) : ''; };
+function appRow(a, r) {
+    const m = appMore[a.id];
+    r.prepend(el('span', 'pic', (m?.pic && picture(m.pic)) || icon('apps', 20)));
+    if (m?.about)
+        r.querySelector('.row-desc, .row-text > :last-child')?.before(m.own ? raw(m.about, 'row-about') : el('span', 'row-about', m.about));
+    return r;
 }
 async function dropApp(a) {
     if (a.kind === 'store') {
@@ -515,7 +562,7 @@ async function updatesPage(s, body) {
     const rows = updates.map((p) => [p.id, check({ name: p.name, desc: p.id, info: `${p.version} → ${p.next}` }, true, () => head())]);
     const chosen = () => rows.filter((r) => r[1].box.checked).map((r) => r[0]);
     const head = () => {
-        const go = btn(chosen().length ? `Оновити: ${chosen().length}` : 'Оновити', 'main', async () => {
+        const go = btn(chosen().length ? `Оновити: ${chosen().length}` : 'Оновити вибране', 'main', async () => {
             await busy('Готую оновлення', () => call('install_apps', { ids: chosen() }));
             updates = null;
             draw('apps');
@@ -537,7 +584,7 @@ export async function dropStore(list, all) {
     showBar(bad.length ? `Не видалилося застосунків: ${bad.length}.` : 'Застосунки видалено.');
 }
 async function dropJunk(junk) {
-    const rows = junk.map((a) => [a, check({ name: a.name, desc: a.info }, true)]);
+    const rows = junk.map((a) => [a, check({ name: a.name, own: true, desc: a.info }, true)]);
     const a = await ask({ title: 'Прибрати зайве', text: 'Те, що Windows ставить сама і чим мало хто користується. Зніміть галочку з потрібного: разом із застосунком зникають і його дані (нотатки в Journal, проєкти Clipchamp, досягнення в іграх). Сам застосунок можна повернути з Microsoft Store.', buttons: ['Видалити вибране', 'Скасувати'], rows: rows.map((r) => r[1].row), danger: true });
     const pick = rows.filter((r) => r[1].box.checked).map((r) => r[0]);
     if (a.n === 0 && pick.length)
@@ -638,7 +685,7 @@ async function startupPage() {
             showBar(`${i.name}: ${on ? 'стартує з Windows' : 'більше не стартує з Windows'}.`, () => sw.isConnected ? flip(sw) : undefined);
         });
         const about = i.about && i.about !== i.name ? i.about : '';
-        const r = row({ name: i.name, desc: [about, i.who || (i.gone || i.store ? '' : 'видавця не вказано')].filter(Boolean).join(' · '), tag: i.gone ? ['файла немає', 'care'] : undefined, info: i.place }, sw);
+        const r = row({ name: i.name, own: true, desc: [about, i.who || (i.gone || i.store ? '' : 'видавця не вказано')].filter(Boolean).join(' · '), tag: i.gone ? ['файла немає', 'care'] : undefined, info: i.place }, sw);
         r.firstElementChild.append(el('div', 'row-path', i.cmd));
         const pic = pics.get(i.id) ?? el('span', 'pic', icon(i.store ? 'apps' : i.task ? 'svc' : 'start', 20));
         pics.set(i.id, pic);
@@ -709,9 +756,15 @@ async function menuPage() {
             need.explorer = true;
             showBar(`${i.name}: ${on ? 'є в меню' : 'прибрано з меню'}. Видно після перезапуску Провідника.`, () => sw.isConnected ? flip(sw) : undefined);
         });
-        const r = row({ name: i.name, desc: i.who || (own(i) ? 'Windows' : 'видавця не вказано'), tag: i.bad ? ['псує права на теки', 'risk'] : i.shift ? ['лише з Shift', ''] : undefined }, sw);
-        if (i.what)
-            r.firstElementChild.append(el('div', 'row-path', i.what));
+        const r = row({ name: i.name, own: !i.was, desc: i.who || (own(i) ? 'Windows' : 'видавця не вказано'), tag: i.bad ? ['псує права на теки', 'risk'] : i.shift ? ['лише з Shift', ''] : undefined }, sw);
+        if (i.about)
+            r.querySelector('.row-desc').before(el('span', 'row-about', i.about));
+        const path = [i.was, i.what].filter(Boolean).join(' · ');
+        if (path) {
+            const p = raw(path, 'row-path');
+            p.title = path;
+            r.firstElementChild.append(p);
+        }
         return r;
     };
     const show = () => {
@@ -727,155 +780,6 @@ async function menuPage() {
 }
 /** Скасування з нижньої смуги: та сама дія, що й перемикач, коли смуга вже відпустила чергу */
 const flip = (sw) => void setTimeout(() => sw.click());
-const SMART = {
-    1: 'Помилки читання', 3: 'Час розкручування', 4: 'Запуски двигуна', 5: 'Перепризначені сектори', 7: 'Помилки позиціювання', 9: 'Години роботи', 10: 'Повторні розкручування', 12: 'Увімкнення',
-    171: 'Помилки запису SSD', 172: 'Помилки стирання SSD', 173: 'Знос блоків', 174: 'Раптові вимкнення', 177: 'Вирівнювання зносу', 179: 'Використані резервні блоки', 180: 'Вільні резервні блоки',
-    183: 'Помилки каналу', 184: 'Помилки IOEDC', 187: 'Непоправні помилки', 188: 'Команди без відповіді', 190: 'Температура повітря', 192: 'Аварійні паркування', 193: 'Паркування головок', 194: 'Температура', 195: 'Корекція ECC',
-    196: 'Спроби перепризначення', 197: 'Нестабільні сектори', 198: 'Непоправні сектори', 199: 'Помилки кабелю (CRC)', 202: 'Знос ресурсу', 231: 'Залишок ресурсу', 232: 'Залишок резерву', 233: 'Знос NAND',
-    241: 'Записано (LBA)', 242: 'Прочитано (LBA)', 246: 'Записано (сектори)',
-};
-let disks = null;
-const volName = (v) => `${v.label || (v.system ? 'Windows' : v.usb ? 'Знімний диск' : 'Локальний диск')} (${v.id}:)`;
-async function disksPage() {
-    const s = shell('disks', 'Диски', 'Місце, перевірка на помилки, оптимізація й здоровʼя накопичувачів.');
-    const vols = el('div', '', el('p', 'dim', 'Дивлюся диски…'));
-    const smart = el('div', '', el('h2', 'part', 'Здоровʼя накопичувачів'), el('p', 'dim', 'Опитую S.M.A.R.T.…'));
-    const sys = group('Файли самої Windows', S.tools.filter((t) => t.id === 'sfc' || t.id === 'dism').map(toolRow), 'Якщо Windows поводиться дивно: спершу перевірка, потім, якщо не допомогло, відновлення образу.');
-    s.body.append(vols, sys, smart);
-    await volumesBox(s, vols);
-    await smartBox(s, smart);
-}
-async function volumesBox(s, box) {
-    const { list, plan } = await call('volumes');
-    if (!s.live())
-        return;
-    const again = () => void (page === 'disks' && draw('disks'));
-    const run = async (what, v) => {
-        const word = what === 'check' ? 'Перевіряю диски' : 'Оптимізую диски';
-        const hint = what === 'check' ? 'Файли не змінюються, працювати можна далі.' : 'Працювати можна далі. HDD може тривати кілька годин.';
-        const r = await busy(word, () => call('volumes_run', { what, ids: v.map((x) => x.id) }), { sub: hint });
-        again();
-        await reports(r, v, what);
-    };
-    s.acts(btn('Оновити', 'ghost', () => { disks = null; draw('disks'); }), ...(list.some((v) => v.can_optimize) ? [btn('Оптимізувати всі', 'main', async () => {
-            const rows = list.filter((v) => v.can_optimize).map((v) => [v, check({ name: volName(v), desc: how(v), info: v.optimized ? when(v.optimized) : '' }, true)]);
-            const a = await ask({ title: 'Оптимізувати диски', text: 'Кожен диск отримає те, що йому підходить. Файли лишаються на місці.', buttons: ['Оптимізувати', 'Скасувати'], rows: rows.map((r) => r[1].row) });
-            const pick = rows.filter((r) => r[1].box.checked).map((r) => r[0]);
-            if (a.n === 0 && pick.length)
-                await run('optimize', pick);
-        })] : []));
-    const card = (v) => {
-        const used = v.size ? 1 - v.free / v.size : 0;
-        const tight = used > 0.9;
-        const facts = [v.system && 'диск Windows', v.kind || 'тип невідомий', v.fs, v.usb && 'USB'].filter(Boolean).join(' · ');
-        const opt = btn('Оптимізувати', 'soft', () => run('optimize', [v]), how(v));
-        opt.disabled = !v.can_optimize;
-        const chk = v.dirty ? btn('Виправити', 'bad', () => fixVolume(v)) : btn('Перевірити', 'soft', () => run('check', [v]));
-        chk.disabled = !v.can_check;
-        const last = (t, w) => el('span', '', `${t}: ${w ? when(w) : 'ще не робили тут'}`);
-        return el('div', 'tile volume', el('div', 'score-head', el('strong', '', volName(v)), el('span', `mark ${v.dirty ? 'risk' : tight ? 'care' : 'dim'}`, v.dirty ? 'є помилки' : tight ? 'мало місця' : `зайнято ${Math.round(used * 100)}%`)), meter(used, `Зайнято на диску ${v.id}`, v.dirty ? 'risk' : tight ? 'care' : 'blue'), el('div', 'dim', `Вільно ${v.free_t} з ${v.size_t}`), el('div', 'dim', facts), el('div', 'dim volume-last', last('Перевірка', v.checked), last('Оптимізація', v.optimized)), el('div', 'volume-acts', chk, opt));
-    };
-    const out = [el('div', 'grid volumes', ...list.map(card))];
-    if (plan !== null) {
-        let on = plan;
-        const sw = toggle('Щотижнева оптимізація', on, async () => {
-            await busy('Міняю розклад', () => call('volumes_plan', { on: !on }), { delay: 400, stop: false });
-            on = !on;
-            sw.setAttribute('aria-checked', String(on));
-            showBar(`Щотижнева оптимізація: ${on ? 'увімкнено' : 'вимкнено'}.`);
-        });
-        out.push(group('', [row({ name: 'Windows оптимізує диски сама, щотижня', desc: 'Краще лишити ввімкненим: тоді вручну майже нічого не треба.', tag: on ? undefined : ['краще ввімкнути', 'care'] }, sw)]));
-    }
-    box.replaceChildren(...(list.length ? out : [el('p', 'dim', 'Жодного диска з літерою немає.')]));
-}
-const how = (v) => (v.dirty ? 'Спершу виправте помилки' : !v.can_optimize ? `Файлову систему ${v.fs} не оптимізують` : v.kind === 'SSD' ? 'TRIM: SSD дізнається, які блоки вільні. Секунди, без зносу.' : v.kind === 'HDD' ? 'Дефрагментація: файли лежатимуть підряд. Від хвилин до годин.' : 'Windows сама вибере спосіб для цього диска.');
-async function fixVolume(v) {
-    const text = v.system
-        ? 'Відкриється вікно Windows. Диск із самою Windows зайнятий, тож вона може запропонувати зробити це під час перезавантаження: відповісте там само.\n\nСпершу скопіюйте найважливіше на інший диск.'
-        : 'Відкриється вікно Windows. На час виправлення диск стане недоступним: закрийте з нього всі файли.\n\nСпершу скопіюйте найважливіше на інший диск.';
-    if (!(await yes({ title: `Виправити диск ${v.id}:?`, text, buttons: ['Виправити', 'Скасувати'], danger: true })))
-        return;
-    await call('volume_fix', { id: v.id });
-    showBar('Виправлення йде в окремому вікні. Коли завершиться, натисніть «Оновити».');
-}
-async function reports(r, v, what) {
-    const name = (id) => { const x = v.find((y) => y.id === id); return x ? volName(x) : id; };
-    const good = r.every((x) => x.mark === 'good');
-    if (good && what === 'optimize')
-        return showBar(`${r.map((x) => `${x.id}: ${x.text}`).join('. ')}.${r.length < v.length ? ' Решту скасовано.' : ''}`);
-    const word = { good: 'добре', care: 'увага', risk: 'погано' };
-    const rows = r.map((x) => {
-        const e = row({ name: name(x.id), desc: x.text, info: word[x.mark] ?? '', tint: x.mark });
-        if (!x.words)
-            return e;
-        return el('div', '', e, el('details', 'words', el('summary', 'btn ghost', icon('chev', 14), 'Що сказала Windows'), el('pre', '', x.words)));
-    });
-    const bad = v.find((x) => r.some((y) => y.id === x.id && y.fix));
-    const a = await ask({ title: good ? 'Диски справні' : 'Є на що зважити', text: r.length < v.length ? 'Решту скасовано.' : '', buttons: bad ? [`Виправити ${bad.id}:`, 'Закрити'] : ['Закрити'], rows });
-    if (bad && a.n === 0)
-        await fixVolume(bad);
-}
-async function smartBox(s, box) {
-    const head = el('h2', 'part', 'Здоровʼя накопичувачів');
-    try {
-        if (!disks)
-            disks = await call('disks');
-    }
-    catch (e) {
-        if (s.live())
-            box.replaceChildren(head, note(`S.M.A.R.T. прочитати не вдалося: ${errText(e)}`, 'gold', btn('Спробувати ще раз', 'soft', () => smartBox(s, box))));
-        return;
-    }
-    if (!s.live())
-        return;
-    const none = 'немає даних';
-    box.replaceChildren(head, ...(disks.length ? disks.map((d) => {
-        const [word, tint] = d.mark === 'good' ? ['справний', 'good'] : d.mark === 'warn' ? ['потребує уваги', 'care'] : ['може відмовити', 'risk'];
-        const line = [d.kind, d.bus, d.size_t, d.serial && `№ ${d.serial}`, d.firmware && `прошивка ${d.firmware}`].filter(Boolean).join(' · ');
-        const x = el('section', 'group disk', el('h2', '', d.name, el('span', `mark ${tint}`, word)), el('p', 'note-line', line));
-        if (d.mark !== 'good') {
-            const why = d.why ?? [];
-            // Сама лише температура не привід рятувати дані
-            const hot = d.mark !== 'bad' && why.length > 0 && why.every((w) => w.startsWith('нагрівся'));
-            x.append(note(`${hot ? 'Диску потрібне краще охолодження: перевірте вентилятори й пил.' : 'Скопіюйте важливе на інший диск.'}${why.length ? ` ${why.join('; ')}.` : ''}`, d.mark === 'bad' ? 'red' : 'gold'));
-        }
-        const life = d.life === null ? '' : d.life >= 50 ? 'запас великий' : d.life >= 10 ? 'поступово зношується' : 'час міняти';
-        x.append(el('div', 'grid four', tile('Температура', d.temp ? `${d.temp} °C` : none, !d.temp ? 'датчик не відповідає' : d.temp <= 50 ? 'у нормі' : d.temp <= 60 ? 'теплуватий' : 'гарячий').box, tile('Залишок ресурсу', d.life !== null ? `${d.life}%` : d.kind === 'HDD' ? 'без межі' : none, d.life !== null ? life : d.kind === 'HDD' ? 'HDD не має ліміту запису' : 'диск його не повідомляє').box, tile('Працював', d.hours !== null ? `${d.hours.toLocaleString('uk')} год` : none, d.hours ? `разом ${Math.round(d.hours / 24)} діб` : 'лічильника немає').box, tile(d.written_t ? 'Записано' : 'Увімкнень', d.written_t || (d.starts ? d.starts.toLocaleString('uk') : none), d.written_t ? (d.starts ? `увімкнень: ${d.starts}` : 'за весь час') : d.starts ? 'за весь час' : 'лічильника немає').box));
-        if (d.attrs?.length) {
-            const hex = (n) => n.toString(16).toUpperCase().padStart(2, '0');
-            x.append(el('details', '', el('summary', 'btn ghost', icon('chev', 14), 'Усі параметри S.M.A.R.T.'), el('div', 'panel', ...d.attrs.map((a) => el('div', 'kv', el('span', 'dim', `${hex(a.id)}  ${SMART[a.id] ?? `Параметр ${a.id}`}`), el('span', '', `${a.raw}   (зараз ${a.cur}, найгірше ${a.worst})`))))));
-        }
-        return x;
-    }) : [el('p', 'dim', 'Windows не повернула жодного диска.')]));
-}
-let facts = null;
-async function infoPage() {
-    const s = shell('info', 'Відомості', 'Що всередині компʼютера.');
-    if (!facts) {
-        wait(s, 'Збираю відомості…');
-        facts = await call('info');
-    }
-    if (!s.live())
-        return;
-    const all = groupBy(facts, (f) => f.g);
-    s.acts(btn('Оновити', 'ghost', () => { facts = null; draw('info'); }), btn('Копіювати все', 'soft', async () => {
-        await navigator.clipboard.writeText(all.map(([g, l]) => [g, ...l.map((f) => `  ${f.k}: ${f.v}`)].join('\r\n')).join('\r\n'));
-        showBar('Скопійовано.');
-    }));
-    const mine = S.signed && group('WinTweakOptimizer', [row({ name: `Версія ${S.version}${S.portable ? ', портативна' : ''}`, desc: 'Сама оновлень не шукає. Виберіть інсталятор нової версії, і програма перевірить підпис автора.' }, btn('Оновити з файла', 'soft', renew))]);
-    s.body.replaceChildren(...(mine ? [mine] : []), ...all.map(([g, l]) => group(g, l.map((f) => el('div', 'kv', el('span', 'dim', f.k), el('span', '', f.v))))));
-}
-async function renew() {
-    const n = await call('update_pick');
-    if (!n)
-        return;
-    const news = n.notes.length ? `\n\nЩо нового:\n${n.notes.map((t) => `• ${t}`).join('\n')}` : '';
-    if (!(await yes({ title: `Оновити до ${n.version}?`, text: `Підпис автора правильний. Налаштування й записи про зміни лишаться.${S.portable ? '' : ' Це вікно закриється, далі відкриється інсталятор.'}${news}`, buttons: ['Оновити', 'Не зараз'] })))
-        return;
-    await busy('Готую оновлення', () => call('update_run'), { stop: false });
-    if (S.portable)
-        await ask({ title: 'Оновлено', text: 'Закрийте WinTweakOptimizer і відкрийте знову: запуститься нова версія.', buttons: ['Добре'] });
-}
 // ---------- Мої зміни ----------
 function backPage() {
     const s = shell('back', 'Мої зміни', 'Що ви змінили через WinTweakOptimizer. «Повернути» ставить саме те значення, яке було до зміни.');
@@ -954,11 +858,11 @@ const plain = (t) => t.replace(/[’'`]/g, 'ʼ').toLowerCase();
 export function find(q) {
     const words = plain(q).split(/\s+/).filter(Boolean);
     const hit = (t) => words.every((w) => plain(t).includes(w));
-    const t = S.tweaks.filter((x) => hit(`${x.name} ${x.desc} ${x.grp} ${catName(x.cat)} ${x.id}`));
-    const a = S.tools.filter((x) => hit(`${x.name} ${x.desc}`));
+    const t = S.tweaks.filter((x) => hit([x.name, x.desc, x.grp, catName(x.cat)].flatMap((w) => [w, tr(w)]).join(' ') + x.id));
+    const a = S.tools.filter((x) => hit(`${x.name} ${x.desc} ${tr(x.name)} ${tr(x.desc)}`));
     // Люди шукають справу, а не назву сторінки
-    const more = { startup: 'автозапуск автостарт запуск з Windows', disks: 'дефрагментація оптимізація TRIM chkdsk помилки SSD HDD SMART здоровʼя томи', menu: 'контекстне меню правий клік пункти розширення', apps: 'видалити програму залишки хвости оновлення програм winget', clean: 'сміття тимчасові файли місце', back: 'повернути скасувати журнал', move: 'зберегти відновити перевстановлення резервна копія' };
-    const p = NAV.filter((n) => n[0] && hit(`${n[1]} ${more[n[0]] ?? ''}`));
+    const more = { startup: 'startup autorun автозапуск автостарт запуск з Windows', disks: 'дефрагментація оптимізація TRIM chkdsk помилки SSD HDD SMART здоровʼя томи поверхня биті погані сектори стерти стирання форматування низькорівневе defrag optimize health surface bad sectors erase wipe low level format volumes', info: 'залізо повна інформація акумулятор батарея дисплей матриця монітор мова процесор памʼять відеокарта серійний hardware battery display panel language memory gpu cpu serial', menu: 'context menu right click контекстне меню правий клік пункти розширення', apps: 'uninstall leftovers updates programs видалити програму залишки хвости оновлення програм winget', clean: 'junk temporary files space сміття тимчасові файли місце', back: 'undo revert log повернути скасувати журнал', move: 'backup restore save зберегти відновити перевстановлення резервна копія' };
+    const p = NAV.filter((n) => n[0] && hit(`${n[1]} ${tr(n[1])} ${more[n[0]] ?? ''}`));
     const s = shell('find', 'Пошук', `Знайдено: ${t.length + a.length + p.length}`);
     if (p.length)
         s.body.append(group('Сторінки', p.map((n) => row({ name: n[1] }, btn('Відкрити', 'soft', () => open(n[0]))))));

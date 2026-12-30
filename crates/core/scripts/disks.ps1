@@ -39,7 +39,7 @@ $out = @(foreach ($p in @(Get-PhysicalDisk -ErrorAction Stop | Sort-Object { [in
     if ($why.Count -or [string]$p.HealthStatus -eq 'Warning') { $mark = 'warn' }
     if ($predict -or [string]$p.HealthStatus -eq 'Unhealthy') { $mark = 'bad' }
     @{
-        name = $(if ($w -and $w.Model) { ([string]$w.Model).Trim() } else { [string]$p.FriendlyName }); kind = $kind; bus = [string]$p.BusType; size = [long]$p.Size
+        n = [int]$p.DeviceId; name = $(if ($w -and $w.Model) { ([string]$w.Model).Trim() } else { [string]$p.FriendlyName }); kind = $kind; bus = [string]$p.BusType; size = [long]$p.Size
         serial = ([string]$p.SerialNumber).Trim(); firmware = [string]$p.FirmwareVersion; temp = $temp; hours = $hours; life = $life; mark = $mark; why = @($why)
         starts = $(if ($at[12]) { $at[12].raw -band $low } elseif ($rc) { $rc.StartStopCycleCount }); written = $(if ($at[241]) { [double]$at[241].raw * 512 }); attrs = @($at.Values | Sort-Object { $_.id })
     }

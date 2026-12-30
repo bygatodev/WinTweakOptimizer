@@ -42,7 +42,7 @@ export default async function flow() {
   const wide = () => must($('#page').scrollWidth <= $('#page').clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth, 'не вміщується завширшки');
 
   await test('усі сторінки', async () => {
-    for (const [k, t] of [['privacy', 'Телеметрія'], ['perf'], ['net', 'Cloudflare'], ['look'], ['system'], ['guard'], ['services'], ['clean', 'Кошик'], ['apps', '7-Zip'], ['startup', 'Steam'], ['menu', '7-Zip'], ['disks', 'Samsung'], ['tools', 'OneDrive'], ['info', 'Редакція'], ['back', 'Журнал'], ['move', 'Що зберегти'], ['home', 'Готові набори']]) {
+    for (const [k, t] of [['privacy', 'Телеметрія'], ['perf'], ['net', 'Cloudflare'], ['look'], ['system'], ['guard'], ['services'], ['clean', 'Кошик'], ['apps', '7-Zip'], ['startup', 'Steam'], ['menu', '7-Zip'], ['disks', 'Архів'], ['tools', 'OneDrive'], ['info', 'Редакція'], ['back', 'Журнал'], ['move', 'Що зберегти'], ['home', 'Готові набори']]) {
       await go(k, t);
       wide();
       const bad = $$('#page button').filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));
@@ -124,6 +124,8 @@ export default async function flow() {
   await test('програми', async () => {
     await go('apps', '7-Zip');
     must(!$('#page img') && $('#page').textContent.includes('<img'), 'чужа назва стала розміткою');
+    await until(() => $$('#page canvas.pic').length === 2 && $('#page').textContent.includes('Архіватор'), 'значки й описи');
+    must($('#page').textContent.includes('<b>My own'), 'чужий опис став розміткою');
     await press('Прибрати зайве');
     await press('Скасувати', await dlg('Прибрати зайве'));
     await press('Видалити', $$('#page .row').find((r) => r.textContent.includes('7-Zip')));
@@ -355,16 +357,154 @@ export default async function flow() {
   });
   await test('оновлення з файла', async () => {
     await go('info', 'Оновити з файла');
-    await press('Оновити з файла');
-    const d = await dlg('Оновити до 3.1');
+    await press('Вибрати файл');
+    const d = await dlg('Оновити до 3.2');
     must(d.textContent.includes('<b>не розмітка</b>'), 'опис версії став розміткою');
     must(!called('update_run'), 'почалося без згоди');
     await press('Оновити', d);
     await until(() => window.__calls.some((c) => c[0] === 'update_run'), 'запуск');
   });
+  await test('здоровʼя дисків', async () => {
+    await go('disks', 'Архів');
+    await press('Здоровʼя');
+    await until(() => $$('.ring').length === 3, 'оцінки трьох дисків');
+    must($('#page').textContent.includes('Замінено зіпсованих секторів: 8') && $('#page').textContent.includes('Зробіть перевірку поверхні'), 'немає причини або поради');
+    must($$('#page .chart.tall').length === 1, 'немає історії');
+    wide();
+  });
+  await test('поверхня: перевірка, зупинка, лікування', async () => {
+    await go('disks');
+    await press('Поверхня');
+    const pick = await until(() => $('#page .select'), 'вибір диска');
+    must($('#page').textContent.includes('на ньому Windows') && !button('Стерти…'), 'дозволяє стерти диск із Windows');
+    pick.value = '1';
+    pick.dispatchEvent(new Event('change'));
+    await until(() => button('Стерти…'), 'стирання для вільного диска');
+    await press('Повна перевірка');
+    await until(() => $$('.map .c1').length > 5, 'карта росте');
+    must(called('surface_scan').key === 'k1' && called('surface_scan').quick === false, 'не той диск');
+    await go('info');
+    await go('disks');
+    await until(() => $$('.map .c1').length > 5, 'карта лишилася після переходу');
+    await press('Зупинити');
+    await bar('Зупинено');
+    await sleep(200);
+    await press('Швидка перевірка');
+    await bar('Швидку перевірку завершено');
+    await until(() => $('#page').textContent.includes('Нечитних секторів: 6'), 'підсумок');
+    await press('Які файли постраждали');
+    await press('Закрити', await dlg('Пошкоджені файли: 1'));
+    await sleep(50);
+    await press('Полікувати…');
+    const d = await dlg('Полікувати сектори?');
+    must(button('Полікувати', d).disabled, 'лікує без назви диска');
+    $('input', d).value = 'wdc wd40efrx';
+    $('input', d).dispatchEvent(new Event('input'));
+    await press('Полікувати', d);
+    await press('Зрозуміло', await dlg('Сектори полікувано'));
+    wide();
+  });
+  await test('дії з одним диском', async () => {
+    await go('disks');
+    await press('Томи');
+    await until(() => $$('.volume').length === 3, 'картки');
+    const card = (n) => $$('.volume').find((c) => c.textContent.includes(n));
+    must(!button('Форматувати…', card('Windows (C:)')) && !button('Безпечно витягти', card('Архів')), 'зайві дії');
+    must(button('Безпечно витягти', card('KINGSTON')), 'USB не витягти');
+    $('.volume-more', card('Архів')).open = true;
+    await press('Виміряти швидкість', card('Архів'));
+    await press('Зрозуміло', await dlg('Швидкість диска D'));
+    await sleep(60);
+    await press('Що займає місце', card('Архів'));
+    await press('Закрити', await dlg('Що займає місце на D'));
+    await sleep(60);
+    await press('Перейменувати', card('Архів'));
+    const d = await dlg('Назва диска D');
+    must($('input', d).value === 'Архів', 'немає старої назви');
+    $('input', d).value = 'Склад';
+    await press('Зберегти', d);
+    await until(() => $('#page').textContent.includes('Склад'), 'нова назва');
+    await sleep(60);
+    await press('Перейменувати', await until(() => card('Склад'), 'картка'));
+    const e = await dlg('Назва диска D');
+    $('input', e).value = 'Архів';
+    await press('Зберегти', e);
+    await until(() => $('#page').textContent.includes('Архів'), 'стара назва');
+    await press('Форматувати…', card('Архів'));
+    await press('Скасувати', await dlg('Форматувати диск D'));
+    must(called('volume_act').what !== 'format', 'формат без згоди');
+    wide();
+    await sleep(100);
+    await press('Здоровʼя', card('Архів'));
+    await until(() => $$('.ring').length === 3, 'перехід на здоровʼя');
+    await press('Поверхня');
+  });
+  await test('стерти диск: лише після назви', async () => {
+    await go('disks');
+    await press('Стерти…');
+    await press('Швидке', await dlg('Як стерти?'));
+    const d = await dlg('Стерти швидко?');
+    must(d.textContent.includes('Архів'), 'не показано, що зникне');
+    $('input', d).value = 'не той';
+    $('input', d).dispatchEvent(new Event('input'));
+    must(button('Стерти', d).disabled, 'приймає чужу назву');
+    $('input', d).value = 'WDC WD40EFRX';
+    $('input', d).dispatchEvent(new Event('input'));
+    await press('Стерти', d);
+    await press('Зрозуміло', await dlg('Диск стерто'));
+    must(called('surface_erase').word && called('surface_erase').quick, 'не те передано');
+    await press('Томи');
+  });
+  await test('повна інформація', async () => {
+    await go('info', 'Редакція');
+    await press('Повна інформація');
+    await until(() => $('#page').textContent.includes('NE160QDM') && $('#page').textContent.includes('Споживання'), 'залізо й живі плитки');
+    must(!$('#page').textContent.includes('SECRET'), 'серійний номер видно одразу');
+    await press('Показати серійні номери');
+    await until(() => $('#page').textContent.includes('SECRET'), 'серійний номер');
+    await press('Сховати серійні номери');
+    const f = await until(() => $('#page .apps-top input'), 'пошук');
+    f.value = 'ddr5';
+    f.dispatchEvent(new Event('input'));
+    must($$('#page .part-head').filter((x) => x.offsetParent).length === 1, 'пошук не звузив');
+    await press('Зберегти у файл');
+    await bar('Збережено');
+    must(!called('text_save').text.includes('SECRET') && called('text_save').text.includes('DDR5'), 'номер потрапив у файл');
+    wide();
+    await press('Назад');
+    await until(() => $('#page').textContent.includes('Мова програми'), 'перемикач мови');
+  });
+  await test('живі графіки', async () => {
+    await go('home', 'Готові набори');
+    await until(() => $$('.live .chart').length === 4, 'чотири графіки');
+  });
+  await test('оновлення з GitHub', async () => {
+    await sleep(300);
+    await go('home');
+    await go('info', 'Перевірити оновлення');
+    await press('Перевірити оновлення');
+    await bar('У вас найновіша');
+    $('[aria-label="Перевіряти раз на день"]').click();
+    await until(() => called('update_auto')?.on === false, 'вимкнено перевірку');
+    window.__new = true;
+    await sleep(100);
+    await press('Перевірити оновлення');
+    const d = await dlg('Оновити до 3.3');
+    must(d.textContent.includes('Швидше') && !d.textContent.includes('Faster'), 'не та мова');
+    must(!called('update_get'), 'завантажує без згоди');
+    await press('Не зараз', d);
+    await go('home', 'Вийшла версія 3.3');
+    await press('Що нового й оновити');
+    const n = window.__calls.length;
+    await press('Оновити до 3.3', await dlg('Оновити до 3.3'));
+    await until(() => window.__calls.slice(n).some((c) => c[0] === 'update_run'), 'запуск');
+    must(window.__calls.slice(n).some((c) => c[0] === 'update_get'), 'не завантажено');
+    window.__new = false;
+  });
   await test('помилка сторінки не лишає її порожньою', async () => {
     window.__fail.disks = 'WMI не відповідає';
     await go('disks');
+    await press('Здоровʼя');
     await press('Оновити');
     await until(() => $('#page').textContent.includes('WMI не відповідає'), 'помилка');
     delete window.__fail.disks;
@@ -374,4 +514,43 @@ export default async function flow() {
   await go('home');
   if (errors.length) out.push(`ЗБІЙ помилки сторінки: ${errors.join('; ')}`);
   return out;
+}
+
+/** Прохід англійською (адреса з ?lang=en): повертає всі місця, де лишилася кирилиця. Чуже позначено translate="no" */
+export async function english() {
+  const left = new Set();
+  const cyr = /[А-Яа-яЄєІіЇїҐґ]/;
+  const look = async (where) => {
+    await sleep(700);
+    for (const d of $$('details')) d.open = true;
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      const n = w.currentNode;
+      const e = n instanceof Text ? n.parentElement : n;
+      if (e.closest('[translate=no], script')) continue;
+      const t = n instanceof Text ? n.data : ['title', 'aria-label', 'placeholder'].map((a) => n.getAttribute(a) ?? '').join(' ');
+      if (cyr.test(t)) left.add(`${where}: ${t}`);
+    }
+    if ($('#page').scrollWidth > $('#page').clientWidth + 1) left.add(`${where}: не вміщується`);
+    for (const b of $$('.btn, nav .nav-name')) if (b.offsetParent && b.scrollWidth > b.clientWidth + 1) left.add(`${where}: обрізано «${b.textContent}»`);
+  };
+  for (const b of $$('#nav button')) {
+    const key = b.dataset.key;
+    $(`#nav [data-key=${key}]`).click();
+    await look(key);
+    const n = $$('#page > .segment button').length;
+    for (let i = 1; i < n; i++) {
+      $$('#page > .segment button')[i].click();
+      await look(`${key} ${i}`);
+    }
+    if (key === 'info') {
+      $('#page-acts .btn.main').click();
+      await look('info full');
+    }
+  }
+  $(`#nav [data-key=home]`).click();
+  await sleep(300);
+  $$('.kit')[0].click();
+  await look('набір');
+  return [...left];
 }

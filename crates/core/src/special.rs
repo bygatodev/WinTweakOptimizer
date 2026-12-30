@@ -56,6 +56,10 @@ const CLASSIC: [&str; 2] = [r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a5
 const ULTIMATE: &str = "WinTweaker Ultimate";
 const BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 const DELAY: [&str; 5] = ["Spooler", "iphlpsvc", "LanmanServer", "TrkWks", "SysMain"];
+/// Служби з групи раннього завантаження відкладеними бути не можуть: Windows відмовляє («Друк» на звичайній Windows саме такий)
+fn delayable(ctx: &Ctx) -> Vec<String> {
+    DELAY.iter().map(|n| n.to_string()).filter(|n| ctx.reg.text(&format!("{}\\{n}", crate::engine::SVC), "Group").is_none_or(|g| g.trim().is_empty())).collect()
+}
 pub const FW: [(&str, &str, &str); 3] =
     [("WinTweaker: DiagTrack", "svchost.exe", "DiagTrack"), ("WinTweaker: CompatTelRunner", "CompatTelRunner.exe", ""), ("WinTweaker: DeviceCensus", "DeviceCensus.exe", "")];
 
@@ -73,7 +77,7 @@ fn power(id: &str) -> Option<Power> {
 /// Пункти меню: гілка, назва, значок, команда, щит
 type Menu = (String, &'static str, &'static str, String, bool);
 fn menu(ctx: &Ctx, id: &str) -> Option<Vec<Menu>> {
-    let me = |mode: &str, arg: &str| format!("\"{}\" --menu {mode} \"{arg}\"", ctx.menu_exe.display());
+    let me = |mode: &str, arg: &str| format!("\"{}\" --menu {mode} {}\"{arg}\"", ctx.menu_exe.display(), if crate::lang::en() { "--en " } else { "" });
     let m = |k: &str, t, i, c: String, s| (format!("{CLS}\\{k}"), t, i, c, s);
     Some(match id {
         "c_takeown" => vec![
@@ -108,7 +112,7 @@ fn set_menu(ctx: &Ctx, list: &[Menu]) -> Result<()> {
         crate::autoclean::keep_copy(ctx)?;
     }
     for (k, title, icon, cmd, shield) in list {
-        ctx.reg.set(k, "", &s(title))?;
+        ctx.reg.set(k, "", &s(&crate::lang::tr(title)))?;
         ctx.reg.set(k, "Icon", &s(icon))?;
         if *shield {
             ctx.reg.set(k, "HasLUAShield", &s(""))?;
@@ -128,6 +132,13 @@ pub fn unsafe_menu(ctx: &Ctx) -> Vec<&'static str> {
         .into_iter()
         .filter(|id| menu(ctx, id).unwrap().iter().any(|m| ctx.reg.text(&format!("{}\\command", m.0), "").is_some_and(|c| !c.is_empty()) && !menu_on(ctx, m)))
         .collect()
+}
+/// Нова мова програми: наші пункти меню дістають нові назви
+pub fn retitle(ctx: &Ctx) -> Result<()> {
+    for m in IDS.iter().filter_map(|id| menu(ctx, id)).flatten().filter(|m| menu_on(ctx, m)) {
+        ctx.reg.set(&m.0, "", &Data::Str(crate::lang::tr(m.1)))?;
+    }
+    refresh_menu(ctx)
 }
 /// Пункти від 2.x і від іншого місця програми переводимо на нинішню команду
 pub fn refresh_menu(ctx: &Ctx) -> Result<()> {
@@ -195,7 +206,7 @@ pub fn check(ctx: &Ctx, id: &str) -> Option<bool> {
         "o_ultimate" => ctx.os.schemes().iter().any(|s| s.active && s.name == ULTIMATE),
         "o_svchost" => reg.dword(CONTROL, "SvcHostSplitThresholdInKB")? as u64 >= ctx.os.memory() / 1024,
         "s_hiber" => reg.dword(&format!(r"{CONTROL}\Power"), "HibernateEnabled") == Some(0),
-        "r_delayed" => DELAY.iter().all(|n| svc_mode(ctx, n) != Some("auto")),
+        "r_delayed" => all_are(&delayable(ctx), |n| svc_mode(ctx, n) != Some("auto")),
         "ssd_trim" => reg.dword(&format!(r"{CONTROL}\FileSystem"), "DisableDeleteNotification").unwrap_or(0) == 0,
         "o_memcomp" => ctx.os.script("[string](Get-MMAgent).MemoryCompression", &[]).ok().filter(|o| o.code == 0)?.out.trim() == "False",
         "r_reserved" => ctx.os.script("[string](Get-WindowsReservedStorageState).ReservedStorageState", &[]).ok().filter(|o| o.code == 0)?.out.trim() == "Disabled",
@@ -278,7 +289,7 @@ pub fn apply(ctx: &Ctx, id: &str) -> Result<()> {
         }
         "s_hiber" => tool(ctx, "powercfg.exe", &["/hibernate", "off"]),
         "r_delayed" => {
-            let was: Vec<&str> = DELAY.into_iter().filter(|n| svc_mode(ctx, n) == Some("auto")).collect();
+            let was: Vec<String> = delayable(ctx).into_iter().filter(|n| svc_mode(ctx, n) == Some("auto")).collect();
             {
                 let mut s = ctx.state();
                 if !s.saved.contains_key("delayed") {

@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
 pub fn say(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
-    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("WinTweakOptimizer"), style | MB_SETFOREGROUND) }
+    unsafe { MessageBoxW(None, &HSTRING::from(crate::lang::tr(text)), &HSTRING::from("WinTweakOptimizer"), style | MB_SETFOREGROUND) }
 }
 fn person(s: &str) -> bool {
     (s.starts_with("S-1-5-21-") || s.starts_with("S-1-12-1-")) && s[9..].split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
@@ -17,11 +17,15 @@ pub fn run(args: &[String]) -> i32 {
     if !["own", "console", "block", "unblock"].contains(&mode.as_str()) {
         return 1;
     }
+    // Мову каже сам пункт меню: далі програму може відкрити інший обліковий запис
+    crate::lang::init(Some(if args.iter().any(|a| a == "--en") { "en" } else { "uk" }));
     let Ok(target) = std::path::absolute(target) else { return 1 };
     let sid = args.iter().position(|a| a == "--sid").and_then(|i| args.get(i + 1)).filter(|s| person(s)).cloned().unwrap_or_else(user::my_sid);
     if !user::is_admin() {
         // Хто саме просить, відомо лише зараз: далі програма може працювати від імені іншого адміністратора
-        return !user::elevate(&["--menu", mode, "--sid", &sid, &target.to_string_lossy()]) as i32;
+        let t = target.to_string_lossy();
+        let en: &[&str] = if crate::lang::en() { &["--en"] } else { &[] };
+        return !user::elevate(&[&["--menu", mode], en, &["--sid", &sid, &t]].concat()) as i32;
     }
     match mode.as_str() {
         "own" => own(&target, &sid),

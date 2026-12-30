@@ -1,17 +1,22 @@
 //! Ядро WinTweakOptimizer 3: уся логіка без вікна.
+pub mod about;
 pub mod apps;
 pub mod autoclean;
 pub mod clean;
 pub mod datadir;
 pub mod dns;
+pub mod drive;
 pub mod engine;
 pub mod extras;
+pub mod hw;
+pub mod lang;
 pub mod leftovers;
 pub mod live;
 pub mod menu;
 pub mod net;
 pub mod os;
 pub mod own;
+pub mod perdisk;
 pub mod reg;
 pub mod restore;
 pub mod save;
@@ -20,6 +25,7 @@ pub mod shellmenu;
 pub mod special;
 pub mod startup;
 pub mod state;
+pub mod surface;
 pub mod sys;
 pub mod tools;
 pub mod tweaks;
@@ -27,7 +33,9 @@ pub mod update;
 pub mod user;
 pub mod validate;
 pub mod vault;
+pub mod verbs;
 pub mod volumes;
+pub mod web;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -130,6 +138,7 @@ impl Ctx {
         }
         let win = Win::read(&reg);
         let state = state::State::load(&file);
+        lang::init(state.opts.get("lang").and_then(|v| v.as_str()));
         let menu = data.join("WinTweakOptimizer.exe");
         let ctx = Ctx::new(reg, Box::new(os::Windows), win, user, data, menu, log, state);
         if renamed {

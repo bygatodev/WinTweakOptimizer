@@ -91,9 +91,17 @@ export interface Row {
   info?: string;
   tint?: string;
   tip?: string;
+  /** Назва чужа: не перекладати */
+  own?: boolean;
+}
+/** Чужий текст: назва програми, шлях, відповідь Windows */
+export function raw(t: string, cls = ''): HTMLElement {
+  const e = el('span', cls, t);
+  e.translate = false;
+  return e;
 }
 const rowText = (r: Row): HTMLElement =>
-  el('div', 'row-text', el('div', 'row-name', el('span', '', r.name), r.tag && el('span', `tag ${r.tag[1]}`, r.tag[0])), r.desc ? el('div', 'row-desc', r.desc) : null);
+  el('div', 'row-text', el('div', 'row-name', r.own ? raw(r.name) : el('span', '', r.name), r.tag && el('span', `tag ${r.tag[1]}`, r.tag[0])), r.desc ? el('div', 'row-desc', r.desc) : null);
 export function row(r: Row, ...right: Kid[]): HTMLElement {
   const e = el('div', 'row', rowText(r), r.info ? el('span', `row-info ${r.tint ?? ''}`, r.info) : null, ...right);
   if (r.tip) e.title = r.tip;
@@ -217,6 +225,10 @@ export interface Ask {
   rows?: HTMLElement[];
   danger?: boolean;
   password?: boolean;
+  /** Слово, яке треба ввести, щоб перша кнопка ожила */
+  word?: string;
+  /** Звичайне поле з початковим значенням */
+  input?: string;
 }
 export interface Answer {
   /** Номер кнопки, -1 якщо закрито */
@@ -230,10 +242,13 @@ export function ask(a: Ask): Promise<Answer> {
     title.id = 'dlg-title';
     d.setAttribute('aria-labelledby', 'dlg-title');
     const pass = el('input', 'field');
-    pass.type = 'password';
+    pass.type = a.word || a.input !== undefined ? 'text' : 'password';
+    pass.spellcheck = false;
+    // На малому екрані текст над полем може прокрутитися: що вводити, видно й тут
+    if (a.word) pass.placeholder = a.word;
     pass.maxLength = 200;
     pass.autocomplete = 'off';
-    pass.setAttribute('aria-label', 'Пароль');
+    pass.setAttribute('aria-label', a.word || a.input !== undefined ? 'Назва диска' : 'Пароль');
     const end = (n: number): void => {
       const r = { n, pass: pass.value };
       pass.value = '';
@@ -246,24 +261,30 @@ export function ask(a: Ask): Promise<Answer> {
       const b = el('button', `btn ${i ? 'ghost' : a.danger ? 'bad' : 'main'}`, t);
       b.type = 'button';
       b.addEventListener('click', () => end(i));
+      if (a.word && i === 0) {
+        b.disabled = true;
+        pass.addEventListener('input', () => { b.disabled = pass.value.trim().toLowerCase() !== a.word!.trim().toLowerCase(); });
+      }
       acts.prepend(b);
     });
     d.append(title);
     if (a.text) d.append(el('p', 'dlg-text', a.text));
     if (a.rows?.length) d.append(el('div', 'panel dlg-rows', ...a.rows));
-    if (a.password) d.append(pass);
+    if (a.input !== undefined) pass.value = a.input;
+    const typed = a.password || a.word || a.input !== undefined;
+    if (typed) d.append(pass);
     d.append(acts);
     d.addEventListener('cancel', (e) => {
       e.preventDefault();
       end(-1);
     });
     pass.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') end(0);
+      if (e.key === 'Enter' && !a.word) end(0);
     });
     document.body.append(d);
     d.showModal();
     // Небезпечне не можна підтвердити випадковим Enter
-    if (a.password) pass.focus();
+    if (typed) { pass.focus(); pass.select(); }
     else ((a.danger ? acts.firstElementChild : acts.lastElementChild) as HTMLElement | null)?.focus();
   });
 }
@@ -314,7 +335,11 @@ export async function busy<T>(title: string, fn: () => Promise<T>, o: { delay?: 
 
 // ---------- Нижня смуга ----------
 export const need = { explorer: false, reboot: false };
+let fade = 0;
 export function showBar(text: string, undo?: () => unknown): void {
+  clearTimeout(fade);
+  // Просте повідомлення зникає саме, а те, що просить дії, лишається
+  if (!undo && !need.explorer && !need.reboot) fade = window.setTimeout(() => (byId('bar').hidden = true), 10000);
   const b = byId('bar');
   const acts = el('div', 'acts');
   if (undo) acts.append(btn('Скасувати', 'ghost', undo));
